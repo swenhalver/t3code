@@ -22,23 +22,23 @@ export interface ShuttleThreadScope {
   readonly projectIsScratch: boolean;
 }
 
-const DARK_PREFIX = "t3-shuttle-dark:";
+export const SHUTTLE_DARK_PREFIX = "t3-shuttle-dark:";
 
 export function shuttleDarkScope(scope: ShuttleThreadScope | null): ShuttleDarkScope {
-  if (scope === null) return { key: `${DARK_PREFIX}other`, scope: "other" };
+  if (scope === null) return { key: `${SHUTTLE_DARK_PREFIX}other`, scope: "other" };
   if (scope.projectId !== null && !scope.projectIsScratch) {
     return {
-      key: `${DARK_PREFIX}project:${scope.environmentId}:${scope.projectId}`,
+      key: `${SHUTTLE_DARK_PREFIX}project:${scope.environmentId}:${scope.projectId}`,
       scope: "project",
     };
   }
   if (scope.threadId !== null) {
     return {
-      key: `${DARK_PREFIX}thread:${scope.environmentId}:${scope.threadId}`,
+      key: `${SHUTTLE_DARK_PREFIX}thread:${scope.environmentId}:${scope.threadId}`,
       scope: "thread",
     };
   }
-  return { key: `${DARK_PREFIX}other`, scope: "other" };
+  return { key: `${SHUTTLE_DARK_PREFIX}other`, scope: "other" };
 }
 
 export interface ShuttleTheme {
