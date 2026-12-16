@@ -340,9 +340,12 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
       return;
     }
     token.current = next;
-    // A .playback session that may keep going in the background: sound carries on when Swen leaves the app or
-    // locks the screen (the app declares the audio background mode), and WebKit shows it on the lock screen.
-    void activateAudioSession(next, { backgroundPlayback: true }).catch(() => {});
+    // A background .playback session (the app declares the audio background mode). Mixable: WebKit plays under its
+    // own non-mixable session in another process, and a non-mixable app session interrupts it, which on a device
+    // paused the film about once a second.
+    void activateAudioSession(next, { backgroundPlayback: true, mixWithOthers: true }).catch(
+      () => {},
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared audio session and the playing count when the player goes away
   useEffect(
