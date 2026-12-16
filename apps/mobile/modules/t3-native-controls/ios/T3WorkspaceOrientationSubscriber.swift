@@ -3,6 +3,8 @@ import UIKit
 
 public final class T3WorkspaceOrientationSubscriber: ExpoAppDelegateSubscriber {
   private static let hingeWindows = NSHashTable<UIWindow>.weakObjects()
+  /// A full-screen video is open: an iPhone may turn to landscape (by the device or the player's Rotate button).
+  static var videoFullscreen = false
 
   static func allowHingeOrientations(in window: UIWindow) {
     guard !hingeWindows.contains(window) else { return }
@@ -15,6 +17,7 @@ public final class T3WorkspaceOrientationSubscriber: ExpoAppDelegateSubscriber {
       let orientations = Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations~ipad") as? [String] ?? []
       return orientations == ["UIInterfaceOrientationPortrait"] ? .portrait : .all
     }
+    if Self.videoFullscreen { return .allButUpsideDown }
     return window.map { Self.hingeWindows.contains($0) } == true ? .allButUpsideDown : .portrait
   }
 }

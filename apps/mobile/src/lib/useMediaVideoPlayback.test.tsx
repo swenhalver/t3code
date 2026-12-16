@@ -84,6 +84,19 @@ vi.mock("expo-audio", () => ({
 }));
 vi.mock("expo-image", () => ({ Image: () => null }));
 vi.mock("./useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+vi.mock("../components/MediaPreviewHeader", () => ({ MediaPreviewHeader: () => null }));
+vi.mock("expo-sqlite/kv-store", () => {
+  const store = new Map<string, string>();
+  return {
+    default: {
+      getItemSync: (key: string) => store.get(key) ?? null,
+      setItemSync: (key: string, value: string) => void store.set(key, value),
+    },
+  };
+});
 vi.mock("react-native-webview", async () => {
   const { useImperativeHandle, useState } = await import("react");
   return {

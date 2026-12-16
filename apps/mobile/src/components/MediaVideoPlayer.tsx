@@ -31,6 +31,7 @@ function ShuttleMediaVideo(props: {
   readonly autoPlay: boolean;
   readonly paused: boolean;
   readonly onPlaybackStart?: () => void;
+  readonly actionsSource?: MediaActionsSource;
 }) {
   const gt = useGT();
   const [uri, setUri] = useState<string | null>(props.resolvePlaybackUri ? null : props.uri);
@@ -76,6 +77,7 @@ function ShuttleMediaVideo(props: {
       paused={props.paused}
       resolveUri={props.resolvePlaybackUri}
       onPlaybackStart={props.onPlaybackStart}
+      actionsSource={props.actionsSource}
       style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
     />
   );
@@ -414,6 +416,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       autoPlay={!props.expanded || props.autoPlay === true}
       paused={(props.paused ?? false) || mediaActions.sharing || props.visible === false}
       onPlaybackStart={props.onPlaybackStart}
+      actionsSource={props.actionsSource}
     />
   ) : (
     <View

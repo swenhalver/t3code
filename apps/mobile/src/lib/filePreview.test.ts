@@ -129,6 +129,7 @@ vi.mock("../components/ui/Button", () => ({
 }));
 vi.mock("expo", () => ({
   requireNativeModule: () => ({ is24HourFormat: () => true }),
+  requireOptionalNativeModule: () => null,
   useEvent: (_player: unknown, _event: unknown, initial: unknown) => initial,
   useReleasingSharedObjectWithLifecycle: (
     lifecycle: {
@@ -271,6 +272,15 @@ vi.mock("expo/fetch", () => ({}));
 vi.mock("react-native-svg", () => ({}));
 vi.mock("uniwind", () => ({}));
 vi.mock("./useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("expo-sqlite/kv-store", () => {
+  const store = new Map<string, string>();
+  return {
+    default: {
+      getItemSync: (key: string) => store.get(key) ?? null,
+      setItemSync: (key: string, value: string) => void store.set(key, value),
+    },
+  };
+});
 vi.mock("react-native-webview", () => ({
   WebView: (props: {
     source: { html: string };

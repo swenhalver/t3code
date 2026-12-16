@@ -47,15 +47,27 @@ export interface ShuttleTheme {
   readonly vars: Readonly<Record<string, string>>;
 }
 
+/** Where a film is, handed between the inline and the full-screen player. */
+export interface ShuttleFilmState {
+  readonly t: number;
+  readonly rate: number;
+  readonly playing: boolean;
+}
+
 export interface ShuttleHostConfig {
   readonly src: string;
   readonly kind: ShuttlePlayerKind;
   readonly title: string;
   readonly environmentId: string | null;
   readonly darkScope: ShuttleDarkScope;
+  /** The app's saved Dark mode for darkScope; absent until a player has reported it. */
+  readonly dark?: boolean;
   readonly autoplay: boolean;
   readonly growable: boolean;
   readonly theme: ShuttleTheme;
+  readonly fullscreen?: boolean;
+  readonly rotatable?: boolean;
+  readonly start?: { readonly t: number; readonly rate: number };
 }
 
 /** The page for one player: the vendored page with its settings in place of the host marker. */
@@ -79,7 +91,12 @@ export type ShuttleMessage =
       readonly extra: number;
     }
   | { readonly type: "playback"; readonly playing: boolean }
-  | { readonly type: "error"; readonly code: number };
+  | { readonly type: "error"; readonly code: number }
+  | { readonly type: "dark"; readonly on: boolean }
+  | ({ readonly type: "fullscreen" } & ShuttleFilmState)
+  | ({ readonly type: "state" } & ShuttleFilmState)
+  | { readonly type: "rotate" }
+  | { readonly type: "controls"; readonly visible: boolean };
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
@@ -109,6 +126,20 @@ export function parseShuttleMessage(data: string): ShuttleMessage | null {
       return { type: "playback", playing: message.playing === true };
     case "error":
       return { type: "error", code: finite(message.code) ? message.code : 0 };
+    case "dark":
+      return { type: "dark", on: message.on === true };
+    case "fullscreen":
+    case "state":
+      return {
+        type: message.type,
+        t: finite(message.t) && message.t > 0 ? message.t : 0,
+        rate: finite(message.rate) && message.rate > 0 ? message.rate : 1,
+        playing: message.playing === true,
+      };
+    case "rotate":
+      return { type: "rotate" };
+    case "controls":
+      return { type: "controls", visible: message.visible !== false };
     default:
       return null;
   }

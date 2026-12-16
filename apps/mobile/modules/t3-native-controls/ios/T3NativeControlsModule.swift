@@ -217,6 +217,48 @@ public final class T3NativeControlsModule: Module {
     }
   }
 
+  /// Full-screen video on iPhone: "open" lets the screen follow the device into landscape (rotation lock still holds it),
+  /// "rotate" turns it a quarter turn clockwise as the user sees it, skipping upside down (portrait, landscape right,
+  /// landscape left, portrait), and "close" returns to the app's portrait. Returns the orientation asked for.
+  @JS
+  @MainActor
+  func videoFullscreenOrientation(action: String) async -> String {
+    guard UIDevice.current.userInterfaceIdiom == .phone, let windowScene = Self.foregroundWindowScene() else {
+      return "unsupported"
+    }
+    T3WorkspaceOrientationSubscriber.videoFullscreen = action != "close"
+    let target: UIInterfaceOrientationMask? = action == "rotate"
+      ? Self.clockwise(from: windowScene.effectiveGeometry.interfaceOrientation)
+      : action == "open" ? nil : .portrait
+    for window in windowScene.windows {
+      var controller = window.rootViewController
+      while let current = controller {
+        current.setNeedsUpdateOfSupportedInterfaceOrientations()
+        controller = current.presentedViewController
+      }
+    }
+    guard let target else { return "follow" }
+    windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { error in
+      NSLog("T3NativeControls videoFullscreenOrientation(\(action)) failed: \(error)")
+    }
+    return target == .landscapeRight ? "landscape-right" : target == .landscapeLeft ? "landscape-left" : "portrait"
+  }
+
+  /// Landscape right is the picture turned a quarter clockwise from portrait (the device's top to the left).
+  private static func clockwise(from orientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
+    switch orientation {
+    case .landscapeRight: return .landscapeLeft
+    case .landscapeLeft: return .portrait
+    default: return .landscapeRight
+    }
+  }
+
+  @MainActor
+  private static func foregroundWindowScene() -> UIWindowScene? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+  }
+
   // Geometry requests can fail before foreground activation; callers retry until bounds match.
   // Use screen bounds because iPadOS floating-window orientation can differ from the captured framebuffer.
   @JS

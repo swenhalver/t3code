@@ -5,9 +5,10 @@ import { Image } from "expo-image";
 import { useIsFocused } from "@react-navigation/native";
 import type { VideoThumbnail } from "expo-video";
 import { useState } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import type { DraftComposerFileAttachment } from "../lib/composerImages";
+import { useShuttleThreadDark } from "../features/media-player/shuttleDark";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { cachedVideoThumbnail, loadVideoThumbnail } from "../lib/videoThumbnails";
 
@@ -52,15 +53,73 @@ export function VideoThumbnailImage(props: {
 
   // iOS draws a frame object the moment its prop is set, with the contentFit the view has then,
   // and a later contentFit never refits it. Send the frame after mount so contentFit is set first.
-  const [laidOut, setLaidOut] = useState(false);
-  return (
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const contentFit = props.contentFit ?? "cover";
+  const dark = useShuttleThreadDark();
+  const image = (
     <Image
-      onLayout={() => setLaidOut(true)}
-      source={laidOut ? thumbnail : null}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setBox({ width, height });
+      }}
+      source={box ? thumbnail : null}
       style={StyleSheet.absoluteFill}
-      contentFit={props.contentFit ?? "cover"}
+      contentFit={contentFit}
       recyclingKey={cacheKey}
       accessible={false}
     />
+  );
+  if (!dark || !thumbnail || !box) return image;
+  const picture = pictureRect(thumbnail, box, contentFit);
+  return (
+    <>
+      {image}
+      <InvertedPicture picture={picture} thumbnail={thumbnail} contentFit={contentFit} />
+    </>
+  );
+}
+
+function pictureRect(
+  frame: { readonly width: number; readonly height: number },
+  box: { readonly width: number; readonly height: number },
+  contentFit: "cover" | "contain",
+) {
+  if (contentFit === "cover" || frame.width <= 0 || frame.height <= 0) {
+    return { left: 0, top: 0, width: box.width, height: box.height };
+  }
+  const scale = Math.min(box.width / frame.width, box.height / frame.height);
+  const width = frame.width * scale;
+  const height = frame.height * scale;
+  return { left: (box.width - width) / 2, top: (box.height - height) / 2, width, height };
+}
+
+/**
+ * The player's dark mode for a thumbnail: CSS invert(1) hue-rotate(180deg) on the picture only. iOS views have no
+ * invert filter, so white "difference" over the picture inverts it, and the frame again in "hue" restores its hues.
+ */
+function InvertedPicture(props: {
+  readonly picture: { left: number; top: number; width: number; height: number };
+  readonly thumbnail: VideoThumbnail;
+  readonly contentFit: "cover" | "contain";
+}) {
+  const [laidOut, setLaidOut] = useState(false);
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: "hidden" }]}>
+      <View
+        style={{
+          position: "absolute",
+          ...props.picture,
+          backgroundColor: "#ffffff",
+          mixBlendMode: "difference",
+        }}
+      />
+      <Image
+        onLayout={() => setLaidOut(true)}
+        source={laidOut ? props.thumbnail : null}
+        style={[StyleSheet.absoluteFill, { mixBlendMode: "hue" }]}
+        contentFit={props.contentFit}
+        accessible={false}
+      />
+    </View>
   );
 }

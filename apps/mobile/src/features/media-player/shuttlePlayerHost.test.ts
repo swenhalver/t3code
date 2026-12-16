@@ -49,6 +49,10 @@ describe("parseShuttleMessage", () => {
     });
     expect(parseShuttleMessage('{"type":"layout","deck":"80","extra":0}')).toBeNull();
     expect(parseShuttleMessage("not json")).toBeNull();
+    expect(parseShuttleMessage('{"type":"fullscreen","t":12.5,"rate":"2","playing":true}')).toEqual(
+      { type: "fullscreen", t: 12.5, rate: 1, playing: true },
+    );
+    expect(parseShuttleMessage('{"type":"dark","on":1}')).toEqual({ type: "dark", on: false });
   });
 });
 

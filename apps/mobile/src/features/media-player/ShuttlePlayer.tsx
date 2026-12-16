@@ -1,17 +1,21 @@
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
+import { type RefObject, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
-  createContext,
-  type RefObject,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
-import { AppState, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+  Animated,
+  AppState,
+  Modal,
+  Pressable,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { MediaPreviewHeader } from "../../components/MediaPreviewHeader";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import {
   acquireAudioSession,
@@ -21,7 +25,19 @@ import {
 } from "../../lib/audioSession";
 import { isDarkThemeColor } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
+import type { MediaActionsSource } from "../../lib/mediaActionsSource";
+import {
+  fullscreenVideoClosed,
+  fullscreenVideoOpened,
+  useFullscreenVideoOpen,
+  useMediaAudioSessionHold,
+} from "../../lib/videoAudioSession";
+import {
+  canRotateFullscreenVideo,
+  videoFullscreenOrientation,
+} from "../../lib/videoFullscreenOrientation";
+import { useMediaActions } from "../../state/mediaActions";
+import { readShuttleDark, saveShuttleDark, useShuttleDark } from "./shuttleDark";
 import {
   parseShuttleMessage,
   SHUTTLE_DEFAULT_DECK,
@@ -29,13 +45,11 @@ import {
   shuttleDarkScope,
   shuttleIntrinsicSize,
   shuttlePlayerPage,
+  type ShuttleFilmState,
   type ShuttlePlayerKind,
   type ShuttleTheme,
-  type ShuttleThreadScope,
 } from "./shuttlePlayerHost";
-
-/** The thread on screen, so dark mode is saved per T3 project (or per scratch thread) as on the desktop. */
-export const ShuttleThreadScopeContext = createContext<ShuttleThreadScope | null>(null);
+import { ShuttleThreadScopeContext } from "./shuttleThreadScope";
 
 // The app's theme tokens under the names the player's CSS reads (T3's web theme variables).
 const THEME_TOKENS = [
@@ -81,12 +95,22 @@ export interface ShuttlePlayerProps {
   readonly style?: StyleProp<ViewStyle>;
   /** Pauses while true (sharing, the row scrolled away, …). */
   readonly paused?: boolean;
-  /** The full-screen player itself: not paused when a full-screen video opens. */
+  /** The full-screen player itself: not paused when a full-screen video opens; its button leaves full screen. */
   readonly fullscreen?: boolean;
+  /** Full screen: where the inline player was. */
+  readonly start?: ShuttleFilmState | null;
+  /** Save and share in the full-screen title bar. */
+  readonly actionsSource?: MediaActionsSource;
   /** A fresh URL for Retry (a signed URL may have expired). */
   readonly resolveUri?: () => Promise<string | null>;
   readonly onPlaybackStart?: () => void;
   readonly onPlayingChange?: (playing: boolean) => void;
+  /** Full screen: its Exit button or a swipe down, with where the film is. */
+  readonly onExitFullscreen?: (state: ShuttleFilmState) => void;
+  /** Full screen: where the film is, at most once a second. */
+  readonly onState?: (state: ShuttleFilmState) => void;
+  /** Full screen: the deck showed or hid. */
+  readonly onControlsChange?: (visible: boolean) => void;
 }
 
 /**
@@ -142,7 +166,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   );
 }
 
-type PageMethod = "pause" | "setSource" | "setTheme";
+type PageMethod = "pause" | "setSource" | "setTheme" | "setDark" | "resume";
 
 function callPage(webview: RefObject<WebView<object> | null>, method: PageMethod, arg?: unknown) {
   const call = `window.__t3ShuttleMobile && window.__t3ShuttleMobile.${method}(${arg === undefined ? "" : JSON.stringify(arg)});`;
@@ -160,19 +184,27 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
   const theme = useShuttleTheme();
   const webview = useRef<WebView<object>>(null);
   const growable = props.layout === "intrinsic";
+  const darkScope = shuttleDarkScope(scope);
   // Built once per player: a new page would reload the WebView. Later changes go through injectJavaScript.
-  const [page] = useState(() =>
-    shuttlePlayerPage({
+  const [page] = useState(() => {
+    const dark = readShuttleDark(darkScope.key);
+    const start = props.start;
+    return shuttlePlayerPage({
       src: props.uri,
       kind: props.kind,
       title: props.title,
       environmentId: props.environmentId ?? scope?.environmentId ?? null,
-      darkScope: shuttleDarkScope(scope),
+      darkScope,
+      ...(dark === null ? {} : { dark }),
       autoplay: props.autoPlay === true,
       growable,
       theme,
-    }),
-  );
+      ...(props.fullscreen === true
+        ? { fullscreen: true, rotatable: canRotateFullscreenVideo }
+        : {}),
+      ...(start ? { start: { t: start.t, rate: start.rate } } : {}),
+    });
+  });
   const mobileCall = (method: PageMethod, arg?: unknown) => callPage(webview, method, arg);
 
   // A newly minted URL for the same file, and theme changes, go to the running page (applied when paused).
@@ -191,6 +223,20 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
     sentTheme.current = themeKey;
     callPage(webview, "setTheme", JSON.parse(themeKey));
   }, [themeKey]);
+
+  // Another player in this project (or thread) changed Dark mode: this one follows.
+  const savedDark = useShuttleDark(darkScope.key);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands another player's Dark mode change to the running WebView page
+  useEffect(() => {
+    if (savedDark !== null) callPage(webview, "setDark", savedDark);
+  }, [savedDark]);
+
+  // Inline: Full screen opens the full-screen player where the film is; leaving it carries on here from there.
+  const [fullscreenFrom, setFullscreenFrom] = useState<ShuttleFilmState | null>(null);
+  const exitFullscreen = (state: ShuttleFilmState) => {
+    setFullscreenFrom(null);
+    callPage(webview, "resume", state);
+  };
 
   const [metrics, setMetrics] = useState<{ aspect: number | null; deck: number; extra: number }>({
     aspect: null,
@@ -263,6 +309,26 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
         onPlayback(false);
         props.onFailure();
         return;
+      case "dark":
+        saveShuttleDark(darkScope.key, message.on);
+        return;
+      case "fullscreen": {
+        const { type: _type, ...state } = message;
+        if (props.fullscreen === true) props.onExitFullscreen?.(state);
+        else setFullscreenFrom(state);
+        return;
+      }
+      case "state": {
+        const { type: _type, ...state } = message;
+        props.onState?.(state);
+        return;
+      }
+      case "rotate":
+        videoFullscreenOrientation("rotate");
+        return;
+      case "controls":
+        props.onControlsChange?.(message.visible);
+        return;
     }
   };
 
@@ -310,7 +376,27 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
     />
   );
 
-  if (props.layout === "fill") return <View style={{ flex: 1 }}>{webView}</View>;
+  const fullscreenPlayer =
+    fullscreenFrom !== null ? (
+      <ShuttleFullscreen
+        uri={props.uri}
+        title={props.title}
+        environmentId={props.environmentId ?? null}
+        start={fullscreenFrom}
+        actionsSource={props.actionsSource}
+        resolveUri={props.resolveUri}
+        onExit={(state) => exitFullscreen(state ?? fullscreenFrom)}
+      />
+    ) : null;
+
+  if (props.layout === "fill") {
+    return (
+      <View style={{ flex: 1 }}>
+        {webView}
+        {fullscreenPlayer}
+      </View>
+    );
+  }
   // Until the column's width is known the page loads in a box of the usual height, so it does not wait on layout.
   const box = size ?? {
     width: "100%" as const,
@@ -323,6 +409,136 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
       style={{ width: "100%" }}
     >
       <View style={box}>{webView}</View>
+      {fullscreenPlayer}
     </View>
+  );
+}
+
+/**
+ * The full-screen Shuttle player: the app's own screen (not AVKit's), opened from a player's Full screen button or a
+ * video tile. Portrait shows the title bar above the picture; landscape gives the picture the whole screen with the
+ * title bar floating over it, fading with the player's deck. On iPhone the screen may turn while it is open (Rotate
+ * turns it even under the rotation lock) and returns to portrait when it closes.
+ */
+export function ShuttleFullscreen(props: {
+  /** Null while the file's URL is being minted. */
+  readonly uri: string | null;
+  readonly failed?: boolean;
+  readonly title: string;
+  readonly environmentId: string | null;
+  readonly start?: ShuttleFilmState | null;
+  readonly actionsSource?: MediaActionsSource;
+  readonly resolveUri?: () => Promise<string | null>;
+  /** With where the film is (null if it never reported). */
+  readonly onExit: (state: ShuttleFilmState | null) => void;
+}) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const screen = useWindowDimensions();
+  const landscape = screen.width > screen.height;
+  const latest = useRef<ShuttleFilmState | null>(props.start ?? null);
+  const close = () => props.onExit(latest.current);
+  const media = useMediaActions(props.actionsSource, close);
+  const [chrome] = useState(() => new Animated.Value(1));
+  const [chromeShown, setChromeShown] = useState(true);
+  const showChrome = (visible: boolean) => {
+    setChromeShown(visible);
+    Animated.timing(chrome, {
+      toValue: visible ? 1 : 0,
+      duration: 200,
+      useNativeDriver: true,
+    }).start();
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks full-screen video open for inline players and lets the iPhone turn while it is
+  useEffect(() => {
+    fullscreenVideoOpened();
+    videoFullscreenOrientation("open");
+    return () => {
+      fullscreenVideoClosed();
+      videoFullscreenOrientation("close");
+    };
+  }, []);
+
+  const header = (
+    <Animated.View
+      pointerEvents={chromeShown ? "auto" : "none"}
+      style={[
+        { opacity: chrome },
+        landscape
+          ? {
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              zIndex: 2,
+              paddingTop: Math.max(insets.top, 8),
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+              backgroundColor: "rgba(0,0,0,0.35)",
+            }
+          : null,
+      ]}
+    >
+      <MediaPreviewHeader
+        title={props.title}
+        media={media}
+        closeAccessibilityLabel={gt`Close video`}
+        onClose={close}
+      />
+    </Animated.View>
+  );
+
+  return (
+    <Modal
+      visible
+      animationType="fade"
+      presentationStyle="fullScreen"
+      supportedOrientations={["portrait", "landscape-left", "landscape-right"]}
+      onRequestClose={close}
+      statusBarTranslucent
+    >
+      <View
+        className="flex-1 bg-black"
+        style={
+          landscape ? null : { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 8) }
+        }
+      >
+        {header}
+        <View className={landscape ? "flex-1" : "flex-1 px-2"}>
+          {props.uri !== null ? (
+            <ShuttlePlayer
+              uri={props.uri}
+              kind="video"
+              title={props.title}
+              environmentId={props.environmentId}
+              layout="fill"
+              fullscreen
+              start={props.start}
+              autoPlay={props.start ? props.start.playing : true}
+              paused={media.sharing}
+              resolveUri={props.resolveUri}
+              onExitFullscreen={(state) => {
+                latest.current = state;
+                close();
+              }}
+              onState={(state) => {
+                latest.current = state;
+              }}
+              onControlsChange={showChrome}
+            />
+          ) : (
+            <View className="flex-1 items-center justify-center gap-3 px-6">
+              {props.failed ? (
+                <AppText className="text-center text-sm text-white/80">
+                  <T>Could not load this video. Check the connection and try again.</T>
+                </AppText>
+              ) : (
+                <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
+              )}
+            </View>
+          )}
+        </View>
+      </View>
+    </Modal>
   );
 }

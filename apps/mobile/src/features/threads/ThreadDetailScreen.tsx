@@ -234,7 +234,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
-import { ShuttleThreadScopeContext } from "../media-player/ShuttlePlayer";
+import { ShuttleThreadScopeContext } from "../media-player/shuttleThreadScope";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents } from "./ThreadAgentsSheet";
