@@ -26,7 +26,7 @@ import {
 } from "../../lib/audioSession";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
-import { isShuttlePlayableUri } from "../media-player/shuttlePlayerHost";
+import { isShuttlePlayableUri, servesLocalMedia } from "../../lib/mediaProxy";
 import { nowPlayingItem } from "../media-player/nowPlaying";
 import { ShuttleThreadScopeContext } from "../media-player/shuttleThreadScope";
 
@@ -459,11 +459,12 @@ function VisibleFilePreview(
     resource?._tag === "media-file" ||
     resource?._tag === "workspace-file" ||
     resource?._tag === "draft-workspace-file";
-  // Voice messages keep their bubble; an unsent local draft is a file only the native player can read.
+  // Voice messages keep their bubble; an unsent local draft plays through the media cache where it serves local files.
   const webPlayable =
     props.voiceDuration == null &&
-    !("attachment" in source) &&
-    (!("uri" in source) || isShuttlePlayableUri(source.uri));
+    ("attachment" in source
+      ? servesLocalMedia
+      : !("uri" in source) || isShuttlePlayableUri(source.uri));
   if (webPlayable) return <InlineShuttleAudio {...props} resolveUri={resolveUri} />;
   return <InlineAudio {...props} resolveUri={resolveUri} revisioned={revisioned} />;
 }

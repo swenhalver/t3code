@@ -15,7 +15,7 @@ import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPr
 import { refreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import { ShuttleVideoModal } from "../../features/media-player/ShuttleVideoModal";
-import { isShuttlePlayableUri } from "../../features/media-player/shuttlePlayerHost";
+import { isShuttlePlayableUri, servesLocalMedia } from "../../lib/mediaProxy";
 import {
   acquireAudioSession,
   activateAudioSession,
@@ -172,10 +172,13 @@ export function VideoPreviewModal(props: {
     props.onRequestClose,
   );
   if (!props.source) return null;
-  // Files from T3's server play in the T3 Shuttle Player; a local draft (not uploaded yet) stays in AVKit, which
-  // can read the app's own files.
+  // Videos play in the T3 Shuttle Player; AVKit is left only where the media cache cannot serve a local draft.
   const source = props.source;
-  if (source.type === "media" && ("resource" in source || isShuttlePlayableUri(source.uri))) {
+  if (
+    source.type === "local"
+      ? servesLocalMedia
+      : "resource" in source || isShuttlePlayableUri(source.uri)
+  ) {
     return <ShuttleVideoModal source={source} onRequestClose={props.onRequestClose} />;
   }
   return <NativeVideoPreview source={source} onRequestClose={props.onRequestClose} />;

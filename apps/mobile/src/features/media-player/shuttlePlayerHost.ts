@@ -84,11 +84,6 @@ export function shuttlePlayerPage(config: ShuttleHostConfig): string {
   return SHUTTLE_PLAYER_PAGE.replace(SHUTTLE_PLAYER_HOST_MARKER, () => json);
 }
 
-/** The WebView fetches http(s) files itself (with range requests); anything else stays with the native player. */
-export function isShuttlePlayableUri(uri: string | null | undefined): uri is string {
-  return typeof uri === "string" && /^https?:\/\//i.test(uri);
-}
-
 export type ShuttleMessage =
   | { readonly type: "ready"; readonly ok: boolean; readonly status: string }
   | {

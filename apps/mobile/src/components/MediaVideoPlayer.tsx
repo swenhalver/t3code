@@ -12,7 +12,7 @@ import { VideoThumbnailImage } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
 import { fitVideoFrame } from "../lib/videoFrameFit";
 import { loadVideoThumbnail } from "../lib/videoThumbnails";
-import { cancelMediaPrefetch, prefetchMedia } from "../lib/mediaProxy";
+import { cancelMediaPrefetch, isShuttlePlayableUri, prefetchMedia } from "../lib/mediaProxy";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
@@ -20,7 +20,6 @@ import { createAudioPlaybackSession } from "../lib/audioSession";
 import { ShuttlePlayer } from "../features/media-player/ShuttlePlayer";
 import { useNowPlaying } from "../features/media-player/nowPlaying";
 import { ShuttleThreadScopeContext } from "../features/media-player/shuttleThreadScope";
-import { isShuttlePlayableUri } from "../features/media-player/shuttlePlayerHost";
 
 /**
  * Files served over http(s) play in the T3 Shuttle Player (a WebView, streamed with range requests). The poster

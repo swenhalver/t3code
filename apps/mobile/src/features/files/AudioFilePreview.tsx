@@ -8,7 +8,7 @@ import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/vide
 import { createAudioPlaybackSession } from "../../lib/audioSession";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
-import { isShuttlePlayableUri } from "../media-player/shuttlePlayerHost";
+import { isShuttlePlayableUri } from "../../lib/mediaProxy";
 
 function timestamp(seconds: number) {
   const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
@@ -17,7 +17,7 @@ function timestamp(seconds: number) {
 
 type AudioFilePreviewProps = { uri: string; title?: string; onRetry: () => void };
 
-/** Server files play in the T3 Shuttle Player; a file only on this device stays on the native player. */
+/** Audio plays in the T3 Shuttle Player; the native player is left only where a local file cannot be served to it. */
 export function AudioFilePreview(props: AudioFilePreviewProps) {
   const gt = useGT();
   if (!isShuttlePlayableUri(props.uri)) return <NativeAudioFilePreview {...props} />;

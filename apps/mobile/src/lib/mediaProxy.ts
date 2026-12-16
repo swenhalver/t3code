@@ -12,6 +12,9 @@ const controls =
     ? requireOptionalNativeModule<MediaProxyControls>("T3NativeControls")
     : null;
 
+/** iOS: the cache also serves files on this device, which the Shuttle player's WebView cannot read itself. */
+export const servesLocalMedia = typeof controls?.mediaProxyUrl === "function";
+
 /** The start of a file fetched before it is played: about the first 10–15 s of a typical phone or screen video. */
 const PREFETCH_BYTES = 4 * 1024 * 1024;
 
@@ -26,6 +29,13 @@ export function mediaPlaybackUrl(key: string, url: string): string {
   } catch {
     return url;
   }
+}
+
+/** Whether the Shuttle player can play `uri`: http(s) files, and files on this device where the cache serves them. */
+export function isShuttlePlayableUri(uri: string | null | undefined): uri is string {
+  if (typeof uri !== "string") return false;
+  if (/^https?:\/\//i.test(uri)) return true;
+  return servesLocalMedia && /^file:\/\//i.test(uri);
 }
 
 /** Quietly loads the start of a file that is on screen, so pressing play starts at once. */

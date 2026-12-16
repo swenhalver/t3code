@@ -95,7 +95,7 @@ function useShuttleTheme(): ShuttleTheme {
 }
 
 export interface ShuttlePlayerProps {
-  /** An http(s) URL the WebView can stream (see isShuttlePlayableUri). */
+  /** An http(s) or local file URL the player can stream (see isShuttlePlayableUri). */
   readonly uri: string;
   readonly kind: ShuttlePlayerKind;
   readonly title: string;

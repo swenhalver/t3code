@@ -1,12 +1,14 @@
 import Foundation
 import Network
 import UIKit
+import UniformTypeIdentifiers
 
 /// A loopback HTTP server that the Shuttle player's WebView streams videos and audio through. WebKit's media loader
 /// asks for bytes a little at a time, and over T3 Connect or cellular every request waits a round trip, so even a
 /// small file stalls. The proxy answers WebKit's range requests from a bounded on-disk cache that it keeps filled
 /// well ahead of the playhead with larger, parallel upstream requests, and it can fetch the start of a file before
 /// it is played. Bytes WebKit is waiting for come first, then read-ahead, then background prefetch (one at a time).
+/// It also serves files on this device (drafts not sent yet), which the WebView cannot read from its http page.
 final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   static let shared = T3MediaProxy()
 
@@ -42,6 +44,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var playhead: Int?
     var prefetchChunks = 0
     var failures = 0
+    /// A file on this device: read in place (never written, never evicted), every chunk present.
+    var local = false
 
     init(id: String, key: String, upstream: URL, path: URL) {
       self.id = id
@@ -109,12 +113,14 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   /// The loopback URL for `upstream`, cached under `key` (the same key always gets the same URL, with its upstream
   /// replaced, so a re-signed URL keeps the cache). Nil if the server cannot listen.
   func url(key: String, upstream: String) -> String? {
-    guard let target = URL(string: upstream), ["http", "https"].contains(target.scheme?.lowercased() ?? "") else {
+    guard let target = URL(string: upstream), let scheme = target.scheme?.lowercased(),
+          ["http", "https", "file"].contains(scheme) else {
       return nil
     }
     return queue.sync {
       guard let port = ensureListener() else { return nil }
-      let entry = entry(key: key, upstream: target)
+      let found = scheme == "file" ? localEntry(key: key, file: target) : entry(key: key, upstream: target)
+      guard let entry = found else { return nil }
       let ext = target.pathExtension.isEmpty ? "" : ".\(target.pathExtension)"
       return "http://127.0.0.1:\(port)/m/\(entry.id)\(ext)"
     }
@@ -157,6 +163,27 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     return created
   }
 
+  private func localEntry(key: String, file: URL) -> Entry? {
+    let localKey = "file:\(key)"
+    if let id = idsByKey[localKey], let existing = entries[id], existing.upstream == file {
+      existing.lastUsed = Date()
+      return existing
+    }
+    let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+    guard let bytes = (attributes?[.size] as? NSNumber)?.intValue, let size = Self.saneSize(bytes),
+          let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+    let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    let created = Entry(id: id, key: localKey, upstream: file, path: directory.appendingPathComponent(id))
+    created.local = true
+    created.size = size
+    created.file = handle
+    created.contentType = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    created.have = Set(0..<(created.chunkCount ?? 0))
+    entries[id] = created
+    idsByKey[localKey] = id
+    return created
+  }
+
   private func write(_ data: Data, at offset: Int, to entry: Entry) -> Bool {
     if entry.file == nil {
       FileManager.default.createFile(atPath: entry.path.path, contents: nil)
@@ -183,9 +210,10 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   }
 
   private func evictIfNeeded() {
-    var total = entries.values.reduce(0) { $0 + $1.have.count * Self.chunkSize }
+    let cached = entries.values.filter { !$0.local }
+    var total = cached.reduce(0) { $0 + $1.have.count * Self.chunkSize }
     guard total > Self.cacheBudget else { return }
-    for entry in entries.values.sorted(by: { $0.lastUsed < $1.lastUsed }) where entry.serving == 0 {
+    for entry in cached.sorted(by: { $0.lastUsed < $1.lastUsed }) where entry.serving == 0 {
       total -= entry.have.count * Self.chunkSize
       entry.have.removeAll()
       try? entry.file?.close()
