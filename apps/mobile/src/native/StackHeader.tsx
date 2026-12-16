@@ -222,7 +222,8 @@ export function NativeStackScreenOptions(props: {
     if (!setOptions || !normalizedOptions) {
       return;
     }
-    const signature = optionsSignature([stableOptions, props.optionsVersion]);
+    // A new writer may target another header, so it gets the options even when they are unchanged.
+    const signature = `${identitySignature(setOptions)}:${optionsSignature([stableOptions, props.optionsVersion])}`;
     if (lastAppliedOptionsSignatureRef.current === signature) {
       return;
     }
@@ -240,6 +241,16 @@ export function NativeStackScreenOptions(props: {
       ) as NativeStackNavigationOptions,
     );
   }, [setOptions, props.options, props.optionsVersion, tabActive]);
+
+  // Suspense or Activity hiding runs the toolbar's clearing cleanup but keeps refs, so the
+  // header must be written again when the screen reappears.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets the applied signature when layout effects are torn down so reappearing re-applies cleared header items
+  useLayoutEffect(
+    () => () => {
+      lastAppliedOptionsSignatureRef.current = undefined;
+    },
+    [lastAppliedOptionsSignatureRef],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the given listeners to navigator events for the screen's lifetime
   useEffect(() => {

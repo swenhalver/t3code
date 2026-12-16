@@ -48,6 +48,7 @@ it("keeps the swen variant self-contained and off T3's team, domains and EAS pro
   const config = await loadConfig("swen");
   expect(config.ios?.bundleIdentifier).toBe("com.swenhalver.t3code");
   expect(config.android?.package).toBe("com.swenhalver.t3code");
+  expect(config.name).toBe("S-T3 Code");
   expect(config.scheme).toBe("t3code-swen");
   expect(config.ios?.appleTeamId).toBe("NTSBV995TU");
   expect(config.ios?.supportsTablet).toBe(true);
