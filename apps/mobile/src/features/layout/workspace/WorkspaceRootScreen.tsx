@@ -39,6 +39,12 @@ import {
   useWorkspaceTabs,
 } from "./WorkspaceTabsContext";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
+import { TopAccessoryInsetContext, useBarOverlap } from "../../../components/ui/useBarInset";
+import {
+  NOW_PLAYING_BAR_HEIGHT,
+  NowPlayingBar,
+  useNowPlayingBarShown,
+} from "../../media-player/NowPlayingBar";
 import {
   WORKSPACE_DOCK,
   workspaceDockBottomClearance,
@@ -153,6 +159,9 @@ function WorkspaceRootContent() {
       />
     ) : undefined;
   const context = { ...controls, bottomClearance };
+  // Beside a detail column the bar shows in the detail's header instead.
+  const nowPlayingShown = useNowPlayingBarShown(null) && !sidebarNavigation;
+  const barOverlap = useBarOverlap();
 
   return (
     <WorkspaceTabsContext value={context}>
@@ -192,25 +201,28 @@ function WorkspaceRootContent() {
                 : undefined,
           }}
         />
-        <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
-          {/* Usage draws its own header, and skips its body itself. */}
-          {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
-            <WorkspaceSettingsList />
-          ) : enabled.length === 0 ? (
-            <WorkspaceNoTabs />
-          ) : state.selectedTab === "threads" ? (
-            <HomeRouteScreen />
-          ) : state.selectedTab === "pullRequests" ? (
-            <PullRequestsScreen />
-          ) : state.selectedTab === "issues" ? (
-            <IssuesScreen />
-          ) : (
-            <WorkspaceExtraTab
-              tab={state.selectedTab}
-              headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
-            />
-          )}
-        </SafeAreaInsetsContext>
+        <TopAccessoryInsetContext value={nowPlayingShown ? NOW_PLAYING_BAR_HEIGHT : 0}>
+          <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
+            {/* Usage draws its own header, and skips its body itself. */}
+            {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
+              <WorkspaceSettingsList />
+            ) : enabled.length === 0 ? (
+              <WorkspaceNoTabs />
+            ) : state.selectedTab === "threads" ? (
+              <HomeRouteScreen />
+            ) : state.selectedTab === "pullRequests" ? (
+              <PullRequestsScreen />
+            ) : state.selectedTab === "issues" ? (
+              <IssuesScreen />
+            ) : (
+              <WorkspaceExtraTab
+                tab={state.selectedTab}
+                headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
+              />
+            )}
+          </SafeAreaInsetsContext>
+        </TopAccessoryInsetContext>
+        {nowPlayingShown && !headerOnly ? <NowPlayingBar top={barOverlap} threadId={null} /> : null}
         {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
           <WorkspaceTabDock placement="column" />
         ) : null}

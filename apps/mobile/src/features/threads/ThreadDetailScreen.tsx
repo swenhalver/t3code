@@ -243,8 +243,11 @@ import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
-import { NOW_PLAYING_BAR_HEIGHT, NowPlayingBar } from "../media-player/NowPlayingBar";
-import { useNowPlaying } from "../media-player/nowPlaying";
+import {
+  NOW_PLAYING_BAR_HEIGHT,
+  NowPlayingBar,
+  useNowPlayingBarShown,
+} from "../media-player/NowPlayingBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -581,11 +584,8 @@ function ThreadDetailBody(
     threadTitle: props.selectedThread.title,
     projectTitle: threadProject?.title ?? null,
   };
-  const nowPlaying = useNowPlaying();
   const nowPlayingInset =
-    nowPlaying !== null && nowPlaying.threadId !== props.selectedThread.id && !props.draftMode
-      ? NOW_PLAYING_BAR_HEIGHT
-      : 0;
+    useNowPlayingBarShown(props.selectedThread.id) && !props.draftMode ? NOW_PLAYING_BAR_HEIGHT : 0;
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,

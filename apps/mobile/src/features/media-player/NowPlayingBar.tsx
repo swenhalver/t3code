@@ -23,8 +23,14 @@ function clock(seconds: number) {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
+/** Whether the bar shows on a screen for `threadId` (null: a screen that is no thread). */
+export function useNowPlayingBarShown(threadId: string | null) {
+  const item = useNowPlaying();
+  return item !== null && item.threadId !== threadId;
+}
+
 /** Media still playing from another thread, pinned under the screen's header. */
-export function NowPlayingBar(props: { readonly top: number; readonly threadId: string }) {
+export function NowPlayingBar(props: { readonly top: number; readonly threadId: string | null }) {
   const item = useNowPlaying();
   if (item === null || item.threadId === props.threadId) return null;
   return <NowPlayingBarContent item={item} top={props.top} />;

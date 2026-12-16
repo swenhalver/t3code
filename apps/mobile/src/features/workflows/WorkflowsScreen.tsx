@@ -1,3 +1,4 @@
+import { useTopAccessoryInset } from "../../components/ui/useBarInset";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -225,6 +226,7 @@ export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
+  const topAccessory = useTopAccessoryInset();
   const gt = useGT();
   const m = useMessages();
   const live = useAtomValue(
@@ -283,7 +285,7 @@ export function WorkflowsScreen() {
   return (
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
+      contentContainerStyle={{ paddingTop: topAccessory, paddingBottom: insets.bottom + 96 }}
     >
       {sections.flatMap(({ environment, snapshot, error }) =>
         snapshot === null && error !== null

@@ -1,5 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use } from "react";
+import { createContext, use } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -37,6 +37,13 @@ export function useBarOverlap(): number {
   return Platform.OS === "android" ? 0 : barInset;
 }
 
+/** A bar pinned under the AppBar (the now-playing bar): content under it starts this much lower. */
+export const TopAccessoryInsetContext = createContext(0);
+
+export function useTopAccessoryInset(): number {
+  return use(TopAccessoryInsetContext);
+}
+
 /**
  * The content's top safe area under the AppBar: the height of the iOS bar its column lays content
  * under, glass or solid, and zero on Android, where the bar sits in flow. For manual scroll
@@ -45,7 +52,8 @@ export function useBarOverlap(): number {
 export function useContentTopInset(): number {
   const insets = useSafeAreaInsets();
   const columnMetrics = useNativeColumnLayoutMetrics();
-  return Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0;
+  const accessory = useTopAccessoryInset();
+  return (Platform.OS === "ios" ? (columnMetrics?.safeArea.top ?? insets.top) : 0) + accessory;
 }
 
 /** The content's bottom safe area on iOS, which a list with manual insets must add itself. */
