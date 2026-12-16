@@ -121,7 +121,7 @@ vp run ios:release
 
 ### Personal `swen` variant (this fork)
 
-`APP_VARIANT=swen` builds `T3 Code Swen` (`com.swenhalver.t3code`, scheme `t3code-swen`) for
+`APP_VARIANT=swen` builds `S-T3 Code` (`com.swenhalver.t3code`, scheme `t3code-swen`) for
 iPhone and iPad, signed automatically by Swen's paid Apple team (`NTSBV995TU`). It keeps the
 widgets, share extension, push and Sign in with Apple entitlements, but it is self-contained: OTA
 updates are off, it is not tied to T3's EAS project, and it claims no T3 associated domains (so

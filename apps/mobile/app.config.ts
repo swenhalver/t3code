@@ -110,7 +110,7 @@ const VARIANT_CONFIG = {
   // Swen's personal build, signed by his own paid Apple team. It is self-contained (no OTA
   // updates, no T3 EAS project) and claims no T3 domains, so passkeys and universal links are off.
   swen: {
-    appName: "T3 Code Swen",
+    appName: "S-T3 Code",
     scheme: "t3code-swen",
     iosBundleIdentifier: "com.swenhalver.t3code",
     androidPackage: "com.swenhalver.t3code",
