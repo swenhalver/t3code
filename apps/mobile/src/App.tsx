@@ -60,6 +60,8 @@ import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } fro
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { ShuttleDarkCarryOver } from "./features/media-player/ShuttleDarkCarryOver";
+import { NowPlayingHost } from "./features/media-player/NowPlayingHost";
+import { installNowPlayingNavigation } from "./features/media-player/nowPlaying";
 import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import { consumeInitialAppURL, restoreDraftLinkState, shouldHandleAppLink } from "./lib/appLinking";
@@ -256,6 +258,7 @@ const appServiceDisposers = [
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
+  installNowPlayingNavigation(linkToAppPath),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
@@ -411,6 +414,7 @@ function AppContent() {
                 <AccountSheetHost />
                 <ProjectChipIconRasterizer />
                 <ShuttleDarkCarryOver />
+                <NowPlayingHost />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>
             <OverlayPortalHost />

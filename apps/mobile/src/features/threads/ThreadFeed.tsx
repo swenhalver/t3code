@@ -28,6 +28,7 @@ import {
   ThreadMediaRetainContext,
   ThreadMediaVisibleContext,
 } from "./ThreadMarkdownVideo";
+import { ThreadMediaMessageContext } from "../media-player/shuttleThreadScope";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
 import {
   enrichedContextLinkCustomization,
@@ -504,6 +505,8 @@ export interface ThreadFeedProps {
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
+  /** A bar pinned under the header (the now-playing bar): the feed starts below it. */
+  readonly topAccessoryHeight?: number;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
@@ -1346,6 +1349,8 @@ function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.Scrol
 
 function ThreadMediaVisibility(props: {
   readonly rowId: string;
+  /** The row's chat message, if it is one. */
+  readonly messageId: string | null;
   readonly setRetainedRowId: Dispatch<SetStateAction<string | null>>;
   readonly children: ReactNode;
 }) {
@@ -1361,7 +1366,11 @@ function ThreadMediaVisibility(props: {
   );
   return (
     <ThreadMediaRetainContext value={retain}>
-      <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>
+      <ThreadMediaVisibleContext value={visible}>
+        <ThreadMediaMessageContext value={props.messageId}>
+          {props.children}
+        </ThreadMediaMessageContext>
+      </ThreadMediaVisibleContext>
     </ThreadMediaRetainContext>
   );
 }
@@ -3637,8 +3646,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
-  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
-  const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+  const topAccessory = props.topAccessoryHeight ?? 0;
+  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset + topAccessory;
+  const anchorTopInset = usesNativeAutomaticInsets ? barInset + topAccessory : topContentInset;
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -5047,7 +5057,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         threadId={props.threadId}
         workspaceRoot={props.workspaceRoot}
       >
-        <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
+        <ThreadMediaVisibility
+          rowId={info.item.id}
+          messageId={info.item.type === "message" ? info.item.id : null}
+          setRetainedRowId={setRetainedMediaRowId}
+        >
           {gapControls(info.item.id)}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&

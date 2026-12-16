@@ -2,7 +2,7 @@ import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -18,6 +18,8 @@ import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
 import { ShuttlePlayer } from "../features/media-player/ShuttlePlayer";
+import { useNowPlaying } from "../features/media-player/nowPlaying";
+import { ShuttleThreadScopeContext } from "../features/media-player/shuttleThreadScope";
 import { isShuttlePlayableUri } from "../features/media-player/shuttlePlayerHost";
 
 /**
@@ -383,8 +385,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const mediaActions = useMediaActions(props.actionsSource);
   const isFocused = useIsFocused();
   const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
+  // Its sound played on after the thread was left: the player opens again to carry on from there.
+  const nowPlaying = useNowPlaying();
+  const threadId = useContext(ShuttleThreadScopeContext)?.threadId ?? null;
+  const resuming =
+    !props.expanded && nowPlaying?.key === props.thumbnailKey && nowPlaying.threadId === threadId;
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
-  if (playbackUri === null && props.expanded && props.uri !== null) setPlaybackUri(props.uri);
+  if (playbackUri === null && (props.expanded || resuming) && props.uri !== null)
+    setPlaybackUri(props.uri);
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;

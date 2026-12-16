@@ -14223,5 +14223,8 @@
   "3b2d9ef9d4799c03": "Abrir hilos",
   "a4b4399b75cd2179": "Muestra tu último mensaje arriba con la respuesta debajo, en lugar de saltar al final.",
   "03609bf957b8bbb1": "Audio no disponible",
-  "98df1b95e2596121": "No se pudo cargar este vídeo. Comprueba la conexión e inténtalo de nuevo."
+  "98df1b95e2596121": "No se pudo cargar este vídeo. Comprueba la conexión e inténtalo de nuevo.",
+  "6e072c075c6477db": "Reproduciendo ahora",
+  "46d5006330847bfc": "Abre el hilo desde el que se reproduce",
+  "00a2c525ac8716c9": "Detener y cerrar"
 }

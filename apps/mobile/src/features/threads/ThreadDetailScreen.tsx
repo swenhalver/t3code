@@ -243,6 +243,8 @@ import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
+import { NOW_PLAYING_BAR_HEIGHT, NowPlayingBar } from "../media-player/NowPlayingBar";
+import { useNowPlaying } from "../media-player/nowPlaying";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -576,7 +578,14 @@ function ThreadDetailBody(
     projectIsScratch:
       threadProject !== null &&
       isScratchProject(threadProject, props.serverConfig?.scratchWorkspaceRoot),
+    threadTitle: props.selectedThread.title,
+    projectTitle: threadProject?.title ?? null,
   };
+  const nowPlaying = useNowPlaying();
+  const nowPlayingInset =
+    nowPlaying !== null && nowPlaying.threadId !== props.selectedThread.id && !props.draftMode
+      ? NOW_PLAYING_BAR_HEIGHT
+      : 0;
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1757,6 +1766,7 @@ function ThreadDetailBody(
                             (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
                       }
                       contentMaxWidth={contentMaxWidth}
+                      topAccessoryHeight={nowPlayingInset}
                       historyControls={props.historyControls}
                       contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                       layoutVariant={layoutVariant}
@@ -1788,13 +1798,17 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
+      {showContent && !props.draftMode ? (
+        <NowPlayingBar top={navigationHeaderHeight} threadId={props.selectedThread.id} />
+      ) : null}
+
       {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
+          top={navigationHeaderHeight + nowPlayingInset + 8}
           onOpen={openBrowserPreview}
         />
       ) : null}

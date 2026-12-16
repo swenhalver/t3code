@@ -27,6 +27,8 @@ import {
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
 import { isShuttlePlayableUri } from "../media-player/shuttlePlayerHost";
+import { nowPlayingItem } from "../media-player/nowPlaying";
+import { ShuttleThreadScopeContext } from "../media-player/shuttleThreadScope";
 
 type PreviewProps = {
   readonly source: FilePreviewSource;
@@ -372,7 +374,13 @@ function InlineShuttleAudio(
 ) {
   const gt = useGT();
   const { onPlaybackActivityChange } = props;
-  const [uri, setUri] = useState<string | null>(null);
+  const cacheKey = JSON.stringify(["media-audio", filePreviewKey(props.source)]);
+  // Its sound played on after the thread was left: the player opens again to carry on from there.
+  const threadId = useContext(ShuttleThreadScopeContext)?.threadId ?? null;
+  const [uri, setUri] = useState<string | null>(() => {
+    const playing = nowPlayingItem();
+    return playing?.key === cacheKey && playing.threadId === threadId ? playing.uri : null;
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const start = async () => {
@@ -398,6 +406,7 @@ function InlineShuttleAudio(
             title={props.source.name ?? gt`Audio`}
             layout="intrinsic"
             autoPlay
+            cacheKey={cacheKey}
             resolveUri={async () => (await props.resolveUri().catch(() => null))?.url ?? null}
             onPlayingChange={(playing) => onPlaybackActivityChange?.(playing)}
           />

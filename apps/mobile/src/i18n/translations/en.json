@@ -13990,5 +13990,8 @@
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
   "03609bf957b8bbb1": "Audio unavailable",
-  "98df1b95e2596121": "Could not load this video. Check the connection and try again."
+  "98df1b95e2596121": "Could not load this video. Check the connection and try again.",
+  "6e072c075c6477db": "Now playing",
+  "46d5006330847bfc": "Opens the thread it is playing from",
+  "00a2c525ac8716c9": "Stop and close"
 }

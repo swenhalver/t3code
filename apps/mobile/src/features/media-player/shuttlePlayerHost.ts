@@ -20,6 +20,9 @@ export interface ShuttleThreadScope {
   readonly threadId: string | null;
   readonly projectId: string | null;
   readonly projectIsScratch: boolean;
+  /** Names for the now-playing bar when this thread's media plays on elsewhere. */
+  readonly threadTitle?: string;
+  readonly projectTitle?: string | null;
 }
 
 export const SHUTTLE_DARK_PREFIX = "t3-shuttle-dark:";
@@ -98,7 +101,7 @@ export type ShuttleMessage =
   | { readonly type: "error"; readonly code: number }
   | { readonly type: "dark"; readonly on: boolean }
   | ({ readonly type: "fullscreen" } & ShuttleFilmState)
-  | ({ readonly type: "state" } & ShuttleFilmState)
+  | ({ readonly type: "state"; readonly d: number | null } & ShuttleFilmState)
   | { readonly type: "rotate" }
   | { readonly type: "controls"; readonly visible: boolean };
 
@@ -133,13 +136,15 @@ export function parseShuttleMessage(data: string): ShuttleMessage | null {
     case "dark":
       return { type: "dark", on: message.on === true };
     case "fullscreen":
-    case "state":
-      return {
-        type: message.type,
+    case "state": {
+      const state = {
         t: finite(message.t) && message.t > 0 ? message.t : 0,
         rate: finite(message.rate) && message.rate > 0 ? message.rate : 1,
         playing: message.playing === true,
       };
+      if (message.type === "fullscreen") return { type: "fullscreen", ...state };
+      return { type: "state", ...state, d: finite(message.d) && message.d > 0 ? message.d : null };
+    }
     case "rotate":
       return { type: "rotate" };
     case "controls":

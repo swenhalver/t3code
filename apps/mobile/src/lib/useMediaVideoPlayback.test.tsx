@@ -17,7 +17,16 @@ const mocks = vi.hoisted(() => ({
   webviews: [] as { html: string; injected: string[] }[],
   assetUrl: "",
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
+vi.mock("@react-navigation/native", async () => {
+  const { createContext } = await import("react");
+  return {
+    useIsFocused: () => mocks.focused,
+    NavigationContext: createContext({
+      isFocused: () => mocks.focused,
+      addListener: () => () => {},
+    }),
+  };
+});
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { absoluteFill: {} },
