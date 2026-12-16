@@ -1,0 +1,328 @@
+import { useIsFocused } from "@react-navigation/native";
+import { T, useGT } from "gt-react-native";
+import {
+  createContext,
+  type RefObject,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import { AppState, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
+
+import { AppText } from "../../components/ui/AppText";
+import {
+  acquireAudioSession,
+  activateAudioSession,
+  isAudioSessionOwner,
+  releaseAudioSession,
+} from "../../lib/audioSession";
+import { isDarkThemeColor } from "../../lib/mobileTheme";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
+import {
+  parseShuttleMessage,
+  SHUTTLE_DEFAULT_DECK,
+  SHUTTLE_PLAYER_ORIGIN,
+  shuttleDarkScope,
+  shuttleIntrinsicSize,
+  shuttlePlayerPage,
+  type ShuttlePlayerKind,
+  type ShuttleTheme,
+  type ShuttleThreadScope,
+} from "./shuttlePlayerHost";
+
+/** The thread on screen, so dark mode is saved per T3 project (or per scratch thread) as on the desktop. */
+export const ShuttleThreadScopeContext = createContext<ShuttleThreadScope | null>(null);
+
+// The app's theme tokens under the names the player's CSS reads (T3's web theme variables).
+const THEME_TOKENS = [
+  ["--card", "--color-card"],
+  ["--background", "--color-screen"],
+  ["--foreground", "--color-foreground"],
+  ["--muted-foreground", "--color-foreground-muted"],
+  ["--border", "--color-border"],
+  ["--popover", "--color-card"],
+  ["--popover-foreground", "--color-foreground"],
+  ["--primary", "--color-primary"],
+  ["--primary-foreground", "--color-primary-foreground"],
+  ["--app-theme-accent", "--color-primary"],
+  ["--app-theme-accent-foreground", "--color-primary-foreground"],
+  ["--ring", "--color-focus"],
+] as const;
+
+function useShuttleTheme(): ShuttleTheme {
+  const colors = useUniwindTheme();
+  const vars: Record<string, string> = {};
+  for (const [name, source] of THEME_TOKENS) {
+    const value = colors[source];
+    if (typeof value === "string" && value) vars[name] = value;
+  }
+  const card = vars["--card"];
+  return { scheme: card !== undefined && isDarkThemeColor(card) ? "dark" : "light", vars };
+}
+
+export interface ShuttlePlayerProps {
+  /** An http(s) URL the WebView can stream (see isShuttlePlayableUri). */
+  readonly uri: string;
+  readonly kind: ShuttlePlayerKind;
+  readonly title: string;
+  readonly environmentId?: string | null;
+  readonly autoPlay?: boolean;
+  /**
+   * "intrinsic": as wide as the parent allows, as tall as the picture plus the deck (chat, cards).
+   * "fill": fills the parent; the picture keeps its shape inside with the deck under it (full-screen views).
+   */
+  readonly layout: "intrinsic" | "fill";
+  /** Intrinsic video: the tallest the picture may be (a portrait video narrows instead). */
+  readonly maxPictureHeight?: number;
+  readonly style?: StyleProp<ViewStyle>;
+  /** Pauses while true (sharing, the row scrolled away, …). */
+  readonly paused?: boolean;
+  /** The full-screen player itself: not paused when a full-screen video opens. */
+  readonly fullscreen?: boolean;
+  /** A fresh URL for Retry (a signed URL may have expired). */
+  readonly resolveUri?: () => Promise<string | null>;
+  readonly onPlaybackStart?: () => void;
+  readonly onPlayingChange?: (playing: boolean) => void;
+}
+
+/**
+ * The T3 Shuttle Player (design F, the desktop's video player) in a WebView: the same player code and CSS as the
+ * desktop, built for the phone by the player's own repository and vendored by scripts/sync-shuttle-player.mts. The
+ * WebView streams the file from T3's server (direct or through T3 Connect) with range requests, so large videos
+ * seek without being copied into the app. The app owns the iOS audio session and pauses the player when it must.
+ */
+export function ShuttlePlayer(props: ShuttlePlayerProps) {
+  const [attempt, setAttempt] = useState(0);
+  const [uri, setUri] = useState(props.uri);
+  // A newer URL for the same file replaces the one a retry minted.
+  const [propUri, setPropUri] = useState(props.uri);
+  if (propUri !== props.uri) {
+    setPropUri(props.uri);
+    setUri(props.uri);
+  }
+  const [failed, setFailed] = useState(false);
+  const gt = useGT();
+  const retry = async () => {
+    const next = props.resolveUri ? await props.resolveUri().catch(() => null) : uri;
+    if (next !== null) setUri(next);
+    setFailed(false);
+    setAttempt((value) => value + 1);
+  };
+  return (
+    <View style={[props.layout === "fill" ? { flex: 1 } : { width: "100%" }, props.style]}>
+      <ShuttleWebPlayer
+        key={attempt}
+        {...props}
+        uri={uri}
+        autoPlay={props.autoPlay === true || attempt > 0}
+        onFailure={() => setFailed(true)}
+      />
+      {failed ? (
+        <View className="absolute inset-0 items-center justify-center gap-1 rounded-[10px] bg-card px-4">
+          <AppText className="text-center text-sm text-foreground-muted">
+            {props.kind === "audio" ? <T>Audio unavailable</T> : <T>Video unavailable</T>}
+          </AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.kind === "audio" ? gt`Retry audio` : gt`Retry video`}
+            onPress={() => void retry()}
+            className="min-h-11 justify-center px-4"
+          >
+            <AppText className="text-sm font-t3-medium text-foreground">
+              <T>Retry</T>
+            </AppText>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+type PageMethod = "pause" | "setSource" | "setTheme";
+
+function callPage(webview: RefObject<WebView<object> | null>, method: PageMethod, arg?: unknown) {
+  const call = `window.__t3ShuttleMobile && window.__t3ShuttleMobile.${method}(${arg === undefined ? "" : JSON.stringify(arg)});`;
+  webview.current?.injectJavaScript(`try { ${call} } catch (e) {} true;`);
+}
+
+function releaseToken(token: RefObject<ReturnType<typeof acquireAudioSession> | null>) {
+  const current = token.current;
+  token.current = null;
+  if (current) void releaseAudioSession(current).catch(() => {});
+}
+
+function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () => void }) {
+  const scope = useContext(ShuttleThreadScopeContext);
+  const theme = useShuttleTheme();
+  const webview = useRef<WebView<object>>(null);
+  const growable = props.layout === "intrinsic";
+  // Built once per player: a new page would reload the WebView. Later changes go through injectJavaScript.
+  const [page] = useState(() =>
+    shuttlePlayerPage({
+      src: props.uri,
+      kind: props.kind,
+      title: props.title,
+      environmentId: props.environmentId ?? scope?.environmentId ?? null,
+      darkScope: shuttleDarkScope(scope),
+      autoplay: props.autoPlay === true,
+      growable,
+      theme,
+    }),
+  );
+  const mobileCall = (method: PageMethod, arg?: unknown) => callPage(webview, method, arg);
+
+  // A newly minted URL for the same file, and theme changes, go to the running page (applied when paused).
+  const sentUri = useRef(props.uri);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands a renewed file URL to the running WebView page instead of reloading it
+  useEffect(() => {
+    if (sentUri.current === props.uri) return;
+    sentUri.current = props.uri;
+    callPage(webview, "setSource", props.uri);
+  }, [props.uri]);
+  const themeKey = JSON.stringify(theme);
+  const sentTheme = useRef(themeKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restyles the running WebView page when the app theme changes
+  useEffect(() => {
+    if (sentTheme.current === themeKey) return;
+    sentTheme.current = themeKey;
+    callPage(webview, "setTheme", JSON.parse(themeKey));
+  }, [themeKey]);
+
+  const [metrics, setMetrics] = useState<{ aspect: number | null; deck: number; extra: number }>({
+    aspect: null,
+    deck: SHUTTLE_DEFAULT_DECK[props.kind],
+    extra: 0,
+  });
+  const [width, setWidth] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  useMediaAudioSessionHold(playing);
+
+  // The iOS audio session is owned while playing, like the app's other players; losing it pauses the page.
+  const token = useRef<ReturnType<typeof acquireAudioSession> | null>(null);
+  const release = () => releaseToken(token);
+  const onPlayback = useEffectEvent((now: boolean) => {
+    setPlaying(now);
+    props.onPlayingChange?.(now);
+    if (!now) {
+      release();
+      return;
+    }
+    if (token.current && isAudioSessionOwner(token.current)) return;
+    props.onPlaybackStart?.();
+    const next = acquireAudioSession("playback", () => {
+      token.current = null;
+      mobileCall("pause");
+    });
+    if (!isAudioSessionOwner(next)) {
+      mobileCall("pause");
+      return;
+    }
+    token.current = next;
+    // WebKit configures the playback session itself, as AVKit does for native video.
+    void activateAudioSession(next, { nativePlayback: true }).catch(() => {});
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared audio session when the player goes away
+  useEffect(() => () => releaseToken(token), []);
+
+  // The page keeps its position when the app, the screen or the caller pauses it.
+  const focused = useIsFocused();
+  const fullscreenOpen = useFullscreenVideoOpen();
+  const mustPause =
+    props.paused === true || !focused || (fullscreenOpen && props.fullscreen !== true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses the WebView player when the screen, caller or a full-screen video takes over
+  useEffect(() => {
+    if (mustPause) callPage(webview, "pause");
+  }, [mustPause]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState to pause the WebView player in the background
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") callPage(webview, "pause");
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const onMessage = (event: WebViewMessageEvent) => {
+    const message = parseShuttleMessage(event.nativeEvent.data);
+    if (message === null) return;
+    switch (message.type) {
+      case "layout":
+        setMetrics({ aspect: message.aspect, deck: message.deck, extra: message.extra });
+        return;
+      case "playback":
+        onPlayback(message.playing);
+        return;
+      case "ready":
+        if (!message.ok) props.onFailure();
+        else if (mustPause) mobileCall("pause");
+        return;
+      case "error":
+        onPlayback(false);
+        props.onFailure();
+        return;
+    }
+  };
+
+  const size =
+    props.layout === "intrinsic" && width !== null
+      ? shuttleIntrinsicSize({
+          kind: props.kind,
+          availableWidth: width,
+          aspect: metrics.aspect,
+          deck: metrics.deck,
+          extra: metrics.extra,
+          maxPictureHeight: props.maxPictureHeight ?? 480,
+        })
+      : null;
+
+  const webView = (
+    <WebView
+      ref={webview}
+      source={{ html: page, baseUrl: SHUTTLE_PLAYER_ORIGIN }}
+      originWhitelist={["*"]}
+      onShouldStartLoadWithRequest={(request) =>
+        request.url === SHUTTLE_PLAYER_ORIGIN || request.url === "about:blank"
+      }
+      onMessage={onMessage}
+      onContentProcessDidTerminate={() => props.onFailure()}
+      javaScriptEnabled
+      domStorageEnabled
+      scrollEnabled={false}
+      bounces={false}
+      overScrollMode="never"
+      showsVerticalScrollIndicator={false}
+      showsHorizontalScrollIndicator={false}
+      automaticallyAdjustContentInsets={false}
+      contentInsetAdjustmentBehavior="never"
+      allowsInlineMediaPlayback
+      mediaPlaybackRequiresUserAction={false}
+      allowsFullscreenVideo={false}
+      allowsPictureInPictureMediaPlayback={false}
+      allowsLinkPreview={false}
+      setSupportMultipleWindows={false}
+      textInteractionEnabled={false}
+      webviewDebuggingEnabled={__DEV__}
+      style={{ flex: 1, backgroundColor: "transparent" }}
+      containerStyle={{ backgroundColor: "transparent" }}
+    />
+  );
+
+  if (props.layout === "fill") return <View style={{ flex: 1 }}>{webView}</View>;
+  // Until the column's width is known the page loads in a box of the usual height, so it does not wait on layout.
+  const box = size ?? {
+    width: "100%" as const,
+    height:
+      props.kind === "audio" ? metrics.deck : Math.round((width ?? 0) / (16 / 9)) + metrics.deck,
+  };
+  return (
+    <View
+      onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}
+      style={{ width: "100%" }}
+    >
+      <View style={box}>{webView}</View>
+    </View>
+  );
+}

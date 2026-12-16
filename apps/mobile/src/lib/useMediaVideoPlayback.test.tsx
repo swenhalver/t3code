@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn<() => Promise<string | null>>(),
   replace: vi.fn<() => Promise<void>>(),
   thumbnail: vi.fn<(key: string, source: unknown, signal: AbortSignal) => Promise<null>>(),
+  webviews: [] as { html: string; injected: string[] }[],
+  assetUrl: "",
 }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
 vi.mock("react-native", () => ({
@@ -81,6 +83,34 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("expo-image", () => ({ Image: () => null }));
+vi.mock("./useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("react-native-webview", async () => {
+  const { useImperativeHandle, useState } = await import("react");
+  return {
+    WebView: (props: {
+      ref?: React.Ref<unknown>;
+      source: { html: string };
+      onMessage: (event: { nativeEvent: { data: string } }) => void;
+    }) => {
+      const [view] = useState(() => {
+        const created = { html: props.source.html, injected: [] as string[] };
+        mocks.webviews.push(created);
+        return created;
+      });
+      useImperativeHandle(props.ref, () => ({
+        injectJavaScript: (code: string) => view.injected.push(code),
+      }));
+      return (
+        <button
+          aria-label="Shuttle page reports playing"
+          onClick={() =>
+            props.onMessage({ nativeEvent: { data: '{"type":"playback","playing":true}' } })
+          }
+        />
+      );
+    },
+  };
+});
 vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../components/ui/AppText", () => ({
@@ -96,7 +126,7 @@ vi.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ actions: [], sharing: false }),
 }));
 vi.mock("../state/assets", () => ({
-  useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
+  useAssetUrlState: () => ({ _tag: "Success", url: mocks.assetUrl }),
   useRefreshAssetUrl: () => mocks.refresh,
 }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
@@ -151,13 +181,18 @@ function createPlayer() {
   };
 }
 
-function setup(kind: "thread" | "PR" | "files", compact = false) {
+// The native player is the fallback for files the WebView player cannot fetch (a local draft).
+const LOCAL_CLIP = "file:///drafts/clip.mp4";
+
+function setup(kind: "thread" | "PR" | "files", compact = false, playbackUrl = LOCAL_CLIP) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.focused = true;
   mocks.appState = "active";
   mocks.players = [];
   mocks.appStateListeners.clear();
-  mocks.refresh.mockReset().mockResolvedValue("https://media.example/clip.mp4");
+  mocks.refresh.mockReset().mockResolvedValue(playbackUrl);
+  mocks.webviews = [];
+  mocks.assetUrl = playbackUrl;
   mocks.replace.mockReset().mockResolvedValue();
   mocks.thumbnail.mockReset().mockResolvedValue(null);
   const container = document.createElement("div");
@@ -167,6 +202,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("test");
   return {
+    container,
     render(visible = true) {
       if (kind === "files") mocks.focused = visible;
       act(() =>
@@ -176,7 +212,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
               <MediaVideoPlayer
                 name="clip.mp4"
                 thumbnailKey="workspace-video:test"
-                uri="https://media.example/clip.mp4"
+                uri={playbackUrl}
                 fitToVideo
                 visible={visible}
                 resolvePlaybackUri={mocks.refresh}
@@ -276,4 +312,33 @@ it("pauses on screen blur and app inactivity without resuming on return", async 
     expect(player.currentTime).toBe(37);
   }
   expect(player.replaceAsync).toHaveBeenCalledTimes(1);
+});
+
+it("plays a server video in the Shuttle player and pauses it on hide, blur and background", async () => {
+  using screen = setup("thread", false, "https://media.example/clip.mp4");
+  screen.render();
+  const button = screen.container.querySelector("button");
+  await act(async () => button!.click());
+  expect(mocks.players).toHaveLength(0);
+  expect(mocks.webviews).toHaveLength(1);
+  const view = mocks.webviews[0]!;
+  expect(view.html).toContain("https://media.example/clip.mp4");
+  const pauses = () => view.injected.filter((code) => code.includes(".pause(")).length;
+  act(() =>
+    screen.container
+      .querySelector<HTMLButtonElement>('[aria-label="Shuttle page reports playing"]')!
+      .click(),
+  );
+  screen.render(false);
+  expect(pauses()).toBe(1);
+  screen.render(true);
+  mocks.focused = false;
+  screen.render();
+  expect(pauses()).toBe(2);
+  mocks.focused = true;
+  screen.render();
+  screen.appState("background");
+  expect(pauses()).toBe(3);
+  expect(mocks.webviews).toEqual([view]);
+  expect(view.injected.some((code) => code.includes(".play("))).toBe(false);
 });

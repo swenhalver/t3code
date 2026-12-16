@@ -16,6 +16,70 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
+import { ShuttlePlayer } from "../features/media-player/ShuttlePlayer";
+import { isShuttlePlayableUri } from "../features/media-player/shuttlePlayerHost";
+
+/**
+ * Files served over http(s) play in the T3 Shuttle Player (a WebView, streamed with range requests). The poster
+ * stays until Play; a fresh URL is minted first, as for the native player.
+ */
+function ShuttleMediaVideo(props: {
+  readonly uri: string;
+  readonly resolvePlaybackUri?: () => Promise<string | null>;
+  readonly name: string;
+  readonly layout: "intrinsic" | "fill";
+  readonly autoPlay: boolean;
+  readonly paused: boolean;
+  readonly onPlaybackStart?: () => void;
+}) {
+  const gt = useGT();
+  const [uri, setUri] = useState<string | null>(props.resolvePlaybackUri ? null : props.uri);
+  const resolve = useEffectEvent(async () => (await props.resolvePlaybackUri?.()) ?? props.uri);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mints a fresh signed URL once before the WebView player loads it
+  useEffect(() => {
+    if (uri !== null) return;
+    let live = true;
+    void resolve().then(
+      (next) => {
+        if (live) setUri(next);
+      },
+      () => {
+        if (live) setUri(props.uri);
+      },
+    );
+    return () => {
+      live = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- resolves once per opened player.
+  }, []);
+  if (uri === null) {
+    return (
+      <View
+        className="items-center justify-center rounded-[10px] bg-black"
+        style={
+          props.layout === "fill"
+            ? { flex: 1, alignSelf: "stretch" }
+            : { width: "100%", aspectRatio: 16 / 9 }
+        }
+      >
+        <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
+      </View>
+    );
+  }
+  return (
+    <ShuttlePlayer
+      uri={uri}
+      kind="video"
+      title={props.name}
+      layout={props.layout}
+      autoPlay={props.autoPlay}
+      paused={props.paused}
+      resolveUri={props.resolvePlaybackUri}
+      onPlaybackStart={props.onPlaybackStart}
+      style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
+    />
+  );
+}
 
 function LoadedMediaVideo(props: {
   readonly uri: string;
@@ -336,8 +400,22 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   }, [props.thumbnailKey, sizeSource]);
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
+  const shuttleUri =
+    playbackUri !== null && isShuttlePlayableUri(props.uri ?? playbackUri)
+      ? (props.uri ?? playbackUri)
+      : null;
 
-  const frame = (
+  const frame = shuttleUri ? (
+    <ShuttleMediaVideo
+      uri={shuttleUri}
+      resolvePlaybackUri={props.resolvePlaybackUri}
+      name={props.name}
+      layout={props.expanded || props.fitToVideo ? "fill" : "intrinsic"}
+      autoPlay={!props.expanded || props.autoPlay === true}
+      paused={(props.paused ?? false) || mediaActions.sharing || props.visible === false}
+      onPlaybackStart={props.onPlaybackStart}
+    />
+  ) : (
     <View
       collapsable={false}
       className="overflow-hidden rounded-[10px] bg-black"

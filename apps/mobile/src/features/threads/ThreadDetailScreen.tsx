@@ -22,6 +22,7 @@ import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-v
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
+  useProject,
   useThreadReportedModelSelection,
 } from "../../state/entities";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
@@ -233,6 +234,8 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { ShuttleThreadScopeContext } from "../media-player/ShuttlePlayer";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -562,6 +565,18 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const threadProject = useProject({
+    environmentId: props.environmentId,
+    projectId: props.selectedThread.projectId,
+  });
+  const shuttleScope = {
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    projectId: props.selectedThread.projectId,
+    projectIsScratch:
+      threadProject !== null &&
+      isScratchProject(threadProject, props.serverConfig?.scratchWorkspaceRoot),
+  };
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1668,98 +1683,102 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
-                  <ThreadFeed
-                    toolCallVisibility={toolCallVisibility}
-                    windowsHost={props.serverConfig?.environment.platform.os === "windows"}
-                    environmentId={props.environmentId}
-                    threadId={props.selectedThread.id}
-                    detailRef={props.selectedThreadDetailRef}
-                    workspaceRoot={props.threadCwd}
-                    feed={props.selectedThreadFeed}
-                    childThreadInputs={childThreadInputs}
-                    onOpenAgents={
-                      hasSubagents
-                        ? () => {
-                            Keyboard.dismiss();
-                            if (props.onOpenAgentsInspector) {
-                              props.onOpenAgentsInspector();
-                              return;
+                  <ShuttleThreadScopeContext.Provider value={shuttleScope}>
+                    <ThreadFeed
+                      toolCallVisibility={toolCallVisibility}
+                      windowsHost={props.serverConfig?.environment.platform.os === "windows"}
+                      environmentId={props.environmentId}
+                      threadId={props.selectedThread.id}
+                      detailRef={props.selectedThreadDetailRef}
+                      workspaceRoot={props.threadCwd}
+                      feed={props.selectedThreadFeed}
+                      childThreadInputs={childThreadInputs}
+                      onOpenAgents={
+                        hasSubagents
+                          ? () => {
+                              Keyboard.dismiss();
+                              if (props.onOpenAgentsInspector) {
+                                props.onOpenAgentsInspector();
+                                return;
+                              }
+                              navigation.navigate("ThreadAgents", {
+                                environmentId: props.environmentId,
+                                threadId: props.selectedThread.id,
+                              });
                             }
-                            navigation.navigate("ThreadAgents", {
-                              environmentId: props.environmentId,
-                              threadId: props.selectedThread.id,
-                            });
-                          }
-                        : undefined
-                    }
-                    pendingHandoff={props.pendingHandoff}
-                    statusLines={statusLines}
-                    footer={
-                      props.missingWorkspace ? (
-                        <MissingWorkspaceCard
-                          thread={props.selectedThread}
-                          workspace={props.missingWorkspace}
-                        />
-                      ) : null
-                    }
-                    worktreeSetup={props.worktreeSetup}
-                    preparingWorktree={
-                      props.creationState?.kind === "preparing" &&
-                      props.creationState.preparingWorktree &&
-                      !props.worktreeSetup
-                    }
-                    queuedMessages={props.queuedMessages}
-                    dispatchingMessageId={props.dispatchingMessageId}
-                    // A native subagent has no composer to edit a pending message in;
-                    // Cancel on the edit banner would discard it.
-                    onEditPendingMessage={
-                      isProviderSubagent || pendingMessageEditBlocked
-                        ? null
-                        : handleEditPendingMessage
-                    }
-                    contentPresentation={props.contentPresentation}
-                    syncing={props.syncing}
-                    threadTitle={props.selectedThread.title}
-                    latestRun={props.activityRun}
-                    activeWorkStartedAt={props.activeWorkStartedAt}
-                    runlessWorkActive={props.runlessWorkActive ?? false}
-                    listRef={listRef}
-                    freeze={freeze}
-                    anchorMessageId={anchorMessageId}
-                    resumePosition={resumePosition}
-                    openAtLastUserMessage={openAtLastUserMessage}
-                    jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                    contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                    keyboardOffset={composerKeyboardOffset}
-                    sendingWithKeyboard={sendingWithKeyboard}
-                    fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                    contentBottomInset={
-                      questionInFlow
-                        ? 0
-                        : estimatedOverlayHeight +
-                          (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
-                    }
-                    contentMaxWidth={contentMaxWidth}
-                    historyControls={props.historyControls}
-                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                    layoutVariant={layoutVariant}
-                    usesAutomaticContentInsets={props.usesAutomaticContentInsets}
-                    onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                    onIsAtEndChange={setIsAtEnd}
-                    skills={selectedProviderSkills}
-                    onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
-                    onAttachPreviewFile={
-                      props.canOperateThread &&
-                      !isProviderSubagent &&
-                      !composerSlotHidden &&
-                      !props.isSavingQueuedEdit &&
-                      props.composerDraftKey !== null
-                        ? props.onAttachPreviewFile
-                        : undefined
-                    }
-                    onUseArtifactTemplate={handleUseArtifactTemplate}
-                  />
+                          : undefined
+                      }
+                      pendingHandoff={props.pendingHandoff}
+                      statusLines={statusLines}
+                      footer={
+                        props.missingWorkspace ? (
+                          <MissingWorkspaceCard
+                            thread={props.selectedThread}
+                            workspace={props.missingWorkspace}
+                          />
+                        ) : null
+                      }
+                      worktreeSetup={props.worktreeSetup}
+                      preparingWorktree={
+                        props.creationState?.kind === "preparing" &&
+                        props.creationState.preparingWorktree &&
+                        !props.worktreeSetup
+                      }
+                      queuedMessages={props.queuedMessages}
+                      dispatchingMessageId={props.dispatchingMessageId}
+                      // A native subagent has no composer to edit a pending message in;
+                      // Cancel on the edit banner would discard it.
+                      onEditPendingMessage={
+                        isProviderSubagent || pendingMessageEditBlocked
+                          ? null
+                          : handleEditPendingMessage
+                      }
+                      contentPresentation={props.contentPresentation}
+                      syncing={props.syncing}
+                      threadTitle={props.selectedThread.title}
+                      latestRun={props.activityRun}
+                      activeWorkStartedAt={props.activeWorkStartedAt}
+                      runlessWorkActive={props.runlessWorkActive ?? false}
+                      listRef={listRef}
+                      freeze={freeze}
+                      anchorMessageId={anchorMessageId}
+                      resumePosition={resumePosition}
+                      openAtLastUserMessage={openAtLastUserMessage}
+                      jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
+                      onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                      contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                      keyboardOffset={composerKeyboardOffset}
+                      sendingWithKeyboard={sendingWithKeyboard}
+                      fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                      contentBottomInset={
+                        questionInFlow
+                          ? 0
+                          : estimatedOverlayHeight +
+                            (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                      }
+                      contentMaxWidth={contentMaxWidth}
+                      historyControls={props.historyControls}
+                      contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                      layoutVariant={layoutVariant}
+                      usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                      onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                      onIsAtEndChange={setIsAtEnd}
+                      skills={selectedProviderSkills}
+                      onCiteAssistantText={
+                        canCiteAssistantText ? handleCiteAssistantText : undefined
+                      }
+                      onAttachPreviewFile={
+                        props.canOperateThread &&
+                        !isProviderSubagent &&
+                        !composerSlotHidden &&
+                        !props.isSavingQueuedEdit &&
+                        props.composerDraftKey !== null
+                          ? props.onAttachPreviewFile
+                          : undefined
+                      }
+                      onUseArtifactTemplate={handleUseArtifactTemplate}
+                    />
+                  </ShuttleThreadScopeContext.Provider>
                 </McpServerIconsProvider>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>

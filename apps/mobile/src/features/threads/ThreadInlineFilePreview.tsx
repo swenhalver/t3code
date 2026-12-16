@@ -25,6 +25,8 @@ import {
   releaseAudioSession,
 } from "../../lib/audioSession";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
+import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
+import { isShuttlePlayableUri } from "../media-player/shuttlePlayerHost";
 
 type PreviewProps = {
   readonly source: FilePreviewSource;
@@ -358,6 +360,71 @@ function InlineAudio(
   );
 }
 
+/**
+ * An audio file from T3's server in the T3 Shuttle Player's deck (seek bar, speed, settings, saved position). The
+ * card shows a Play row until it is used, so a long chat does not keep a WebView per file.
+ */
+function InlineShuttleAudio(
+  props: PreviewProps & {
+    readonly resolveUri: () => Promise<{ readonly url: string } | null>;
+    readonly onPlaybackActivityChange?: (active: boolean) => void;
+  },
+) {
+  const gt = useGT();
+  const { onPlaybackActivityChange } = props;
+  const [uri, setUri] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const start = async () => {
+    setLoading(true);
+    setError(false);
+    const resolved = await props.resolveUri().catch(() => null);
+    setLoading(false);
+    if (!resolved || !isShuttlePlayableUri(resolved.url)) {
+      setError(true);
+      return;
+    }
+    props.onPlaybackStart?.();
+    setUri(resolved.url);
+  };
+  return (
+    <>
+      <FileCardHeader {...props} />
+      {uri !== null ? (
+        <View className="px-2 pb-2">
+          <ShuttlePlayer
+            uri={uri}
+            kind="audio"
+            title={props.source.name ?? gt`Audio`}
+            layout="intrinsic"
+            autoPlay
+            resolveUri={async () => (await props.resolveUri().catch(() => null))?.url ?? null}
+            onPlayingChange={(playing) => onPlaybackActivityChange?.(playing)}
+          />
+        </View>
+      ) : (
+        <View className="h-14 flex-row items-center gap-3 px-3 pb-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={error ? gt`Retry audio` : gt`Play audio`}
+            accessibilityState={{ busy: loading }}
+            onPress={() => void start()}
+            className="h-11 w-11 items-center justify-center rounded-lg bg-subtle"
+          >
+            <SymbolView name="play" size={18} tintColorClassName="accent-foreground" />
+          </Pressable>
+          <View className="min-w-0 flex-1 gap-2">
+            <View className="h-1 overflow-hidden rounded-full bg-subtle" />
+            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+              {error ? gt`Unavailable · tap play to retry` : loading ? gt`Loading…` : "--:--"}
+            </Text>
+          </View>
+        </View>
+      )}
+    </>
+  );
+}
+
 function VisibleFilePreview(
   props: PreviewProps & { readonly onPlaybackActivityChange?: (active: boolean) => void },
 ) {
@@ -383,6 +450,12 @@ function VisibleFilePreview(
     resource?._tag === "media-file" ||
     resource?._tag === "workspace-file" ||
     resource?._tag === "draft-workspace-file";
+  // Voice messages keep their bubble; an unsent local draft is a file only the native player can read.
+  const webPlayable =
+    props.voiceDuration == null &&
+    !("attachment" in source) &&
+    (!("uri" in source) || isShuttlePlayableUri(source.uri));
+  if (webPlayable) return <InlineShuttleAudio {...props} resolveUri={resolveUri} />;
   return <InlineAudio {...props} resolveUri={resolveUri} revisioned={revisioned} />;
 }
 

@@ -7,13 +7,39 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
+import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
+import { isShuttlePlayableUri } from "../media-player/shuttlePlayerHost";
 
 function timestamp(seconds: number) {
   const value = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
-export function AudioFilePreview(props: { uri: string; onRetry: () => void }) {
+type AudioFilePreviewProps = { uri: string; title?: string; onRetry: () => void };
+
+/** Server files play in the T3 Shuttle Player; a file only on this device stays on the native player. */
+export function AudioFilePreview(props: AudioFilePreviewProps) {
+  const gt = useGT();
+  if (!isShuttlePlayableUri(props.uri)) return <NativeAudioFilePreview {...props} />;
+  return (
+    <View className="flex-1 items-center justify-center p-4">
+      <View className="w-full" style={{ maxWidth: 640 }}>
+        <ShuttlePlayer
+          uri={props.uri}
+          kind="audio"
+          title={props.title ?? gt`Audio`}
+          layout="intrinsic"
+          resolveUri={async () => {
+            props.onRetry();
+            return null;
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+
+function NativeAudioFilePreview(props: AudioFilePreviewProps) {
   const player = usePlaybackAudioPlayer(props.uri);
   const gt = useGT();
   const status = useAudioPlayerStatus(player);

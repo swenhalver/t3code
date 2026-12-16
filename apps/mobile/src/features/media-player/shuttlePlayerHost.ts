@@ -1,0 +1,141 @@
+import { SHUTTLE_PLAYER_HOST_MARKER, SHUTTLE_PLAYER_PAGE } from "./shuttlePlayerPage.generated";
+
+/**
+ * The page's origin. Its localStorage (skip length, dark mode per project, saved positions) is kept under it by the
+ * WebView, shared by every player in the app, as the desktop player keeps it in T3's window. Plain http so files
+ * served by a paired Mac over http are not mixed content.
+ */
+export const SHUTTLE_PLAYER_ORIGIN = "http://t3-shuttle-player.invalid/";
+
+export type ShuttlePlayerKind = "video" | "audio";
+
+/** Where dark mode is saved: one setting per T3 project, or per thread for scratch threads (as on the desktop). */
+export interface ShuttleDarkScope {
+  readonly key: string;
+  readonly scope: "project" | "thread" | "other";
+}
+
+export interface ShuttleThreadScope {
+  readonly environmentId: string;
+  readonly threadId: string | null;
+  readonly projectId: string | null;
+  readonly projectIsScratch: boolean;
+}
+
+const DARK_PREFIX = "t3-shuttle-dark:";
+
+export function shuttleDarkScope(scope: ShuttleThreadScope | null): ShuttleDarkScope {
+  if (scope === null) return { key: `${DARK_PREFIX}other`, scope: "other" };
+  if (scope.projectId !== null && !scope.projectIsScratch) {
+    return {
+      key: `${DARK_PREFIX}project:${scope.environmentId}:${scope.projectId}`,
+      scope: "project",
+    };
+  }
+  if (scope.threadId !== null) {
+    return {
+      key: `${DARK_PREFIX}thread:${scope.environmentId}:${scope.threadId}`,
+      scope: "thread",
+    };
+  }
+  return { key: `${DARK_PREFIX}other`, scope: "other" };
+}
+
+export interface ShuttleTheme {
+  readonly scheme: "light" | "dark";
+  /** T3's theme variable names (the player's CSS reads --card, --foreground, --app-theme-accent, …). */
+  readonly vars: Readonly<Record<string, string>>;
+}
+
+export interface ShuttleHostConfig {
+  readonly src: string;
+  readonly kind: ShuttlePlayerKind;
+  readonly title: string;
+  readonly environmentId: string | null;
+  readonly darkScope: ShuttleDarkScope;
+  readonly autoplay: boolean;
+  readonly growable: boolean;
+  readonly theme: ShuttleTheme;
+}
+
+/** The page for one player: the vendored page with its settings in place of the host marker. */
+export function shuttlePlayerPage(config: ShuttleHostConfig): string {
+  // A string inside an inline <script>: no "</script" or "<!--" may appear, so "<" is escaped.
+  const json = JSON.stringify(config).replace(/</g, "\\u003c");
+  return SHUTTLE_PLAYER_PAGE.replace(SHUTTLE_PLAYER_HOST_MARKER, () => json);
+}
+
+/** The WebView fetches http(s) files itself (with range requests); anything else stays with the native player. */
+export function isShuttlePlayableUri(uri: string | null | undefined): uri is string {
+  return typeof uri === "string" && /^https?:\/\//i.test(uri);
+}
+
+export type ShuttleMessage =
+  | { readonly type: "ready"; readonly ok: boolean; readonly status: string }
+  | {
+      readonly type: "layout";
+      readonly aspect: number | null;
+      readonly deck: number;
+      readonly extra: number;
+    }
+  | { readonly type: "playback"; readonly playing: boolean }
+  | { readonly type: "error"; readonly code: number };
+
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** Messages from the page; anything malformed is ignored. */
+export function parseShuttleMessage(data: string): ShuttleMessage | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const message = value as Record<string, unknown>;
+  switch (message.type) {
+    case "ready":
+      return { type: "ready", ok: message.ok === true, status: String(message.status ?? "") };
+    case "layout":
+      if (!finite(message.deck) || !finite(message.extra)) return null;
+      return {
+        type: "layout",
+        aspect: finite(message.aspect) && message.aspect > 0 ? message.aspect : null,
+        deck: Math.max(0, message.deck),
+        extra: Math.max(0, message.extra),
+      };
+    case "playback":
+      return { type: "playback", playing: message.playing === true };
+    case "error":
+      return { type: "error", code: finite(message.code) ? message.code : 0 };
+    default:
+      return null;
+  }
+}
+
+/** Deck heights before the page reports its own (a phone-width player at the default text size). */
+export const SHUTTLE_DEFAULT_DECK = { video: 82, audio: 86 } as const;
+
+/**
+ * The WebView's size for a player laid out in a column: the picture at the video's shape (16:9 until known) with the
+ * deck under it, as wide as the column allows; a tall picture is held to `maxPictureHeight` and narrows instead. Audio
+ * is the deck alone. `extra` is room a popup asked for below the player.
+ */
+export function shuttleIntrinsicSize(input: {
+  readonly kind: ShuttlePlayerKind;
+  readonly availableWidth: number;
+  readonly aspect: number | null;
+  readonly deck: number;
+  readonly extra: number;
+  readonly maxPictureHeight: number;
+}): { readonly width: number; readonly height: number } {
+  const width = Math.max(0, input.availableWidth);
+  if (input.kind === "audio") return { width, height: Math.ceil(input.deck + input.extra) };
+  const aspect = input.aspect ?? 16 / 9;
+  const picture = Math.min(width / aspect, Math.max(0, input.maxPictureHeight));
+  return {
+    width: Math.floor(Math.min(width, picture * aspect)),
+    height: Math.ceil(picture + input.deck + input.extra),
+  };
+}

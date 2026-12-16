@@ -56,6 +56,7 @@ const audio = vi.hoisted(() => ({
   videoRequestListeners: new Set<(event: { isPlaybackRequested: boolean }) => void>(),
   navigate: vi.fn(),
   query: vi.fn(),
+  shuttle: [] as { html: string; send: (data: string) => void }[],
 }));
 vi.mock("../features/read-aloud/ReadAloudButton", () => ({
   ReadAloudButton: () => null,
@@ -269,6 +270,19 @@ vi.mock("expo-image", () => ({ Image: () => null }));
 vi.mock("expo/fetch", () => ({}));
 vi.mock("react-native-svg", () => ({}));
 vi.mock("uniwind", () => ({}));
+vi.mock("./useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("react-native-webview", () => ({
+  WebView: (props: {
+    source: { html: string };
+    onMessage: (event: { nativeEvent: { data: string } }) => void;
+  }) => {
+    audio.shuttle.push({
+      html: props.source.html,
+      send: (data) => props.onMessage({ nativeEvent: { data } }),
+    });
+    return createElement("div", { "aria-label": "Shuttle player" });
+  },
+}));
 vi.mock("../components/ui/Dialog", () => ({}));
 vi.mock("../components/ui/Sheet", () => ({
   Sheet: ({ children }: { children?: ReactNode }) => children,
@@ -366,6 +380,7 @@ vi.mock("@react-navigation/elements", async () => {
   return { HeaderHeightContext: createContext(0) };
 });
 
+// Server files play in the WebView Shuttle player; these cover the native players kept for local files.
 describe("ThreadInlineFilePreview playback", () => {
   let root: ReturnType<typeof createRoot> | undefined;
   beforeEach(() => {
@@ -451,12 +466,12 @@ describe("ThreadInlineFilePreview playback", () => {
     root = createRoot(container);
     const openViewer = () =>
       root!.render(
-        createElement(AudioFilePreview, { uri: "https://example.com/sound.mp3", onRetry() {} }),
+        createElement(AudioFilePreview, { uri: "file:///drafts/sound.mp3", onRetry() {} }),
       );
     await act(async () =>
       root!.render(
         createElement(ThreadInlineFilePreview, {
-          source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
+          source: { kind: "document", name: "sound.mp3", uri: "file:///drafts/sound.mp3" },
           onOpen: openViewer,
         }),
       ),
@@ -501,7 +516,7 @@ describe("ThreadInlineFilePreview playback", () => {
     await act(async () =>
       root!.render(
         createElement(MediaVideoPlayer, {
-          uri: "https://example.com/clip.mp4",
+          uri: "file:///drafts/clip.mp4",
           name: "clip.mp4",
           thumbnailKey: "clip",
           expanded: true,
@@ -543,7 +558,7 @@ describe("ThreadInlineFilePreview playback", () => {
             ThreadMediaVisibleContext,
             { value: visible },
             createElement(ThreadInlineFilePreview, {
-              source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
+              source: { kind: "document", name: "sound.mp3", uri: "file:///drafts/sound.mp3" },
               onOpen() {},
             }),
           ),
@@ -580,6 +595,46 @@ describe("ThreadInlineFilePreview playback", () => {
     expect(audio.player.release).toHaveBeenCalledOnce();
     expect(retainRow).toHaveBeenLastCalledWith(false);
   });
+});
+
+it("plays server audio in the Shuttle player and keeps its row mounted while it plays", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  audio.shuttle = [];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const retainRow = vi.fn();
+  const render = (visible: boolean) =>
+    root.render(
+      createElement(
+        ThreadMediaRetainContext,
+        { value: retainRow },
+        createElement(
+          ThreadMediaVisibleContext,
+          { value: visible },
+          createElement(ThreadInlineFilePreview, {
+            source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
+            onOpen() {},
+          }),
+        ),
+      ),
+    );
+  await act(async () => render(true));
+  expect(audio.shuttle).toHaveLength(0);
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click(),
+  );
+  const page = audio.shuttle.at(-1)!;
+  expect(page.html).toContain("https://example.com/sound.mp3");
+  expect(audio.player.play).not.toHaveBeenCalled();
+  await act(async () => page.send('{"type":"playback","playing":true}'));
+  expect(retainRow).toHaveBeenLastCalledWith(true);
+  await act(async () => render(false));
+  expect(container.querySelector('[aria-label="Shuttle player"]')).not.toBeNull();
+  await act(async () => page.send('{"type":"playback","playing":false}'));
+  expect(retainRow).toHaveBeenLastCalledWith(false);
+  await act(async () => render(false));
+  expect(container.querySelector('[aria-label="Shuttle player"]')).toBeNull();
+  await act(async () => root.unmount());
 });
 
 describe("PDF preview detection", () => {
