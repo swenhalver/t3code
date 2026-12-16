@@ -1,5 +1,5 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
-import { act } from "react";
+import { act, Suspense, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => ({
   appliedOptions: {} as HeaderOptions,
   renderedItems: [] as NativeStackHeaderItem[],
   setOptionsCalls: 0,
+  navigation: undefined as unknown,
 }));
 
 // Native headers retain the actions materialized when navigation applies options. Like React
@@ -39,6 +40,7 @@ vi.mock("@react-navigation/native", async () => {
         [];
     },
   };
+  harness.navigation = navigation;
   const navigationContext = createContext<typeof navigation | undefined>(navigation);
   return {
     // Outside a workspace tab slot the header writes to the route's navigation.
@@ -54,7 +56,9 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
+import { NavigationContext } from "@react-navigation/native";
 import { NativeHeaderToolbar } from "./NativeHeaderToolbar";
+import { NativeWorkspaceTabActivityContext } from "./v5-workspace-context";
 
 let root: Root | null = null;
 
@@ -165,4 +169,68 @@ it("isolates toolbar handlers and ignores retained actions after their toolbar u
   act(() => root!.render(null));
   second.onPress?.();
   expect(onPress).not.toHaveBeenCalled();
+});
+
+it.each([
+  {
+    trigger: "the screen options writer changes identity",
+    wrap: (step: number, children: ReactNode) => (
+      <NavigationContext value={{ ...(harness.navigation as object), step } as never}>
+        {children}
+      </NavigationContext>
+    ),
+  },
+  {
+    trigger: "the retained tab activity reader changes identity",
+    wrap: (_step: number, children: ReactNode) => (
+      <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+        {children}
+      </NativeWorkspaceTabActivityContext>
+    ),
+  },
+])("keeps right actions when $trigger", ({ wrap }) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.createElement("div"));
+  const toolbar = (
+    <NativeHeaderToolbar placement="right">
+      <NativeHeaderToolbar.Button label="New chat" />
+    </NativeHeaderToolbar>
+  );
+  act(() => root!.render(wrap(1, toolbar)));
+  act(() => root!.render(wrap(2, toolbar)));
+  expect(harness.renderedItems.map((item) => item.type === "button" && item.label)).toEqual([
+    "New chat",
+  ]);
+});
+
+it("restores right actions when a suspended screen reappears", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.createElement("div"));
+  let resume = () => {};
+  const pending = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  function MaybeSuspend(props: { readonly suspend: boolean }) {
+    if (props.suspend) throw pending;
+    return null;
+  }
+  const screen = (suspend: boolean) => (
+    <Suspense fallback={null}>
+      <NativeHeaderToolbar placement="right">
+        <NativeHeaderToolbar.Button label="New chat" />
+      </NativeHeaderToolbar>
+      <MaybeSuspend suspend={suspend} />
+    </Suspense>
+  );
+  act(() => root!.render(screen(false)));
+  act(() => root!.render(screen(true)));
+  expect(harness.renderedItems).toEqual([]);
+
+  await act(async () => {
+    root!.render(screen(false));
+    resume();
+  });
+  expect(harness.renderedItems.map((item) => item.type === "button" && item.label)).toEqual([
+    "New chat",
+  ]);
 });
