@@ -71,6 +71,14 @@ const RELEASE_ASSETS = {
   androidNotificationColor: "#FFFFFF",
 } as const;
 
+// S-T3 Code's icon uses Swen's Ocean theme: Ocean's dark canvas behind a T3 in its teal accent.
+const SWEN_ASSETS = {
+  ...RELEASE_ASSETS,
+  appIcon: "./assets/swen/ocean-ios-1024.png",
+  iosIcon: "./assets/swen/app-icon.icon",
+  androidAdaptiveBackgroundColor: "#17212B",
+} as const;
+
 // T3's Apple team and Expo project. Only variants with `t3Owned: true` use them, because T3's
 // EAS updates, app.t3.codes/.well-known and clerk.t3.codes only know T3's app identifiers.
 const T3_APPLE_TEAM_ID = "ARK85ZXQ4Z";
@@ -117,7 +125,7 @@ const VARIANT_CONFIG = {
     relyingParty: null,
     appleTeamId: "NTSBV995TU",
     t3Owned: false,
-    assets: RELEASE_ASSETS,
+    assets: SWEN_ASSETS,
   },
 } as const;
 
