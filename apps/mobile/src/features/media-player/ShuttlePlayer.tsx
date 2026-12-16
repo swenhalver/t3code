@@ -1,6 +1,14 @@
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { type RefObject, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   Animated,
   Modal,
@@ -12,7 +20,11 @@ import {
 } from "react-native";
 import * as Device from "expo-device";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  type EdgeInsets,
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
 import { MediaPreviewHeader } from "../../components/MediaPreviewHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -452,6 +464,10 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
   );
 }
 
+function ModalInsets(props: { readonly children: (insets: EdgeInsets) => ReactNode }) {
+  return props.children(useSafeAreaInsets());
+}
+
 /**
  * The full-screen Shuttle player: the app's own screen (not AVKit's), opened from a player's Full screen button or a
  * video tile. Portrait shows the title bar above the picture; landscape gives the picture the whole screen with the
@@ -472,7 +488,6 @@ export function ShuttleFullscreen(props: {
   readonly onExit: (state: ShuttleFilmState | null) => void;
 }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
   const screen = useWindowDimensions();
   const landscape = screen.width > screen.height;
   const latest = useRef<ShuttleFilmState | null>(props.start ?? null);
@@ -498,7 +513,7 @@ export function ShuttleFullscreen(props: {
     };
   }, []);
 
-  const header = (
+  const header = (insets: EdgeInsets) => (
     <Animated.View
       pointerEvents={chromeShown ? "auto" : "none"}
       style={[
@@ -513,11 +528,26 @@ export function ShuttleFullscreen(props: {
               paddingTop: Math.max(insets.top, 8),
               paddingLeft: insets.left,
               paddingRight: insets.right,
-              backgroundColor: "rgba(0,0,0,0.35)",
+              paddingBottom: 16,
             }
           : null,
       ]}
     >
+      {landscape ? (
+        // A plain View: Animated.View drops experimental_backgroundImage. Fades out like the deck's own shade.
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            experimental_backgroundImage:
+              "linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.5) 65%, rgba(0,0,0,0) 100%)",
+          }}
+        />
+      ) : null}
       <MediaPreviewHeader
         title={props.title}
         media={media}
@@ -536,49 +566,61 @@ export function ShuttleFullscreen(props: {
       onRequestClose={close}
       statusBarTranslucent
     >
-      <View
-        className="flex-1 bg-black"
-        style={
-          landscape ? null : { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 8) }
-        }
-      >
-        {header}
-        <View className={landscape ? "flex-1" : "flex-1 px-2"}>
-          {props.uri !== null ? (
-            <ShuttlePlayer
-              uri={props.uri}
-              kind="video"
-              title={props.title}
-              environmentId={props.environmentId}
-              layout="fill"
-              fullscreen
-              start={props.start}
-              autoPlay={props.start ? props.start.playing : true}
-              cacheKey={props.cacheKey}
-              paused={media.sharing}
-              resolveUri={props.resolveUri}
-              onExitFullscreen={(state) => {
-                latest.current = state;
-                close();
-              }}
-              onState={(state) => {
-                latest.current = state;
-              }}
-              onControlsChange={showChrome}
-            />
-          ) : (
-            <View className="flex-1 items-center justify-center gap-3 px-6">
-              {props.failed ? (
-                <AppText className="text-center text-sm text-white/80">
-                  <T>Could not load this video. Check the connection and try again.</T>
-                </AppText>
-              ) : (
-                <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
-              )}
+      {/* A Modal is its own window: its insets follow its rotation only with a provider inside it. */}
+      <SafeAreaProvider>
+        <ModalInsets>
+          {(insets) => (
+            <View
+              className="flex-1 bg-black"
+              style={
+                landscape
+                  ? null
+                  : { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 8) }
+              }
+            >
+              {header(insets)}
+              <View className={landscape ? "flex-1" : "flex-1 px-2"}>
+                {props.uri !== null ? (
+                  <ShuttlePlayer
+                    uri={props.uri}
+                    kind="video"
+                    title={props.title}
+                    environmentId={props.environmentId}
+                    layout="fill"
+                    fullscreen
+                    start={props.start}
+                    autoPlay={props.start ? props.start.playing : true}
+                    cacheKey={props.cacheKey}
+                    paused={media.sharing}
+                    resolveUri={props.resolveUri}
+                    onExitFullscreen={(state) => {
+                      latest.current = state;
+                      close();
+                    }}
+                    onState={(state) => {
+                      latest.current = state;
+                    }}
+                    onControlsChange={showChrome}
+                  />
+                ) : (
+                  <View className="flex-1 items-center justify-center gap-3 px-6">
+                    {props.failed ? (
+                      <AppText className="text-center text-sm text-white/80">
+                        <T>Could not load this video. Check the connection and try again.</T>
+                      </AppText>
+                    ) : (
+                      <AppActivityIndicator
+                        color="#ffffff"
+                        accessibilityLabel={gt`Loading video`}
+                      />
+                    )}
+                  </View>
+                )}
+              </View>
             </View>
           )}
-        </View>
-      </View>
+        </ModalInsets>
+      </SafeAreaProvider>
     </Modal>
   );
 }
