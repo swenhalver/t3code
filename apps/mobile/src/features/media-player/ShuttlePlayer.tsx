@@ -37,6 +37,7 @@ import {
 } from "../../lib/videoFullscreenOrientation";
 import { useMediaActions } from "../../state/mediaActions";
 import { readShuttleDark, saveShuttleDark, useShuttleDark } from "./shuttleDark";
+import { shuttlePlaybackChanged, shuttlePositionSession } from "./shuttlePositionSession";
 import {
   parseShuttleMessage,
   SHUTTLE_DEFAULT_DECK,
@@ -198,6 +199,7 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
       autoplay: props.autoPlay === true,
       growable,
       theme,
+      positionSession: shuttlePositionSession(),
       ...(props.fullscreen === true
         ? { fullscreen: true, rotatable: canRotateFullscreenVideo }
         : {}),
@@ -249,7 +251,12 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
   // The iOS audio session is owned while playing, like the app's other players; losing it pauses the page.
   const token = useRef<ReturnType<typeof acquireAudioSession> | null>(null);
   const release = () => releaseToken(token);
+  const reportedPlaying = useRef(false);
   const onPlayback = useEffectEvent((now: boolean) => {
+    if (reportedPlaying.current !== now) {
+      reportedPlaying.current = now;
+      shuttlePlaybackChanged(now);
+    }
     setPlaying(now);
     props.onPlayingChange?.(now);
     if (!now) {
@@ -271,8 +278,14 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
     // locks the screen (the app declares the audio background mode), and WebKit shows it on the lock screen.
     void activateAudioSession(next, { backgroundPlayback: true }).catch(() => {});
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared audio session when the player goes away
-  useEffect(() => () => releaseToken(token), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared audio session and the playing count when the player goes away
+  useEffect(
+    () => () => {
+      releaseToken(token);
+      if (reportedPlaying.current) shuttlePlaybackChanged(false);
+    },
+    [],
+  );
 
   // The page keeps its position when the screen or the caller pauses it. Leaving the app does not pause it.
   const focused = useIsFocused();

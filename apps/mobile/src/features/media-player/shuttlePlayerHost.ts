@@ -68,6 +68,8 @@ export interface ShuttleHostConfig {
   readonly fullscreen?: boolean;
   readonly rotatable?: boolean;
   readonly start?: { readonly t: number; readonly rate: number };
+  /** Saved positions count only within this app session (see shuttlePositionSession). */
+  readonly positionSession?: string;
 }
 
 /** The page for one player: the vendored page with its settings in place of the host marker. */
