@@ -3,7 +3,6 @@ import { T, useGT } from "gt-react-native";
 import { type RefObject, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Animated,
-  AppState,
   Modal,
   Pressable,
   useWindowDimensions,
@@ -268,13 +267,14 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
       return;
     }
     token.current = next;
-    // WebKit configures the playback session itself, as AVKit does for native video.
-    void activateAudioSession(next, { nativePlayback: true }).catch(() => {});
+    // A .playback session that may keep going in the background: sound carries on when Swen leaves the app or
+    // locks the screen (the app declares the audio background mode), and WebKit shows it on the lock screen.
+    void activateAudioSession(next, { backgroundPlayback: true }).catch(() => {});
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared audio session when the player goes away
   useEffect(() => () => releaseToken(token), []);
 
-  // The page keeps its position when the app, the screen or the caller pauses it.
+  // The page keeps its position when the screen or the caller pauses it. Leaving the app does not pause it.
   const focused = useIsFocused();
   const fullscreenOpen = useFullscreenVideoOpen();
   const mustPause =
@@ -283,13 +283,6 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
   useEffect(() => {
     if (mustPause) callPage(webview, "pause");
   }, [mustPause]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState to pause the WebView player in the background
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") callPage(webview, "pause");
-    });
-    return () => subscription.remove();
-  }, []);
 
   const onMessage = (event: WebViewMessageEvent) => {
     const message = parseShuttleMessage(event.nativeEvent.data);

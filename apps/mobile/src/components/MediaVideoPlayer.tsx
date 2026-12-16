@@ -31,6 +31,7 @@ function ShuttleMediaVideo(props: {
   readonly autoPlay: boolean;
   readonly paused: boolean;
   readonly onPlaybackStart?: () => void;
+  readonly onPlaybackActivityChange?: (active: boolean) => void;
   readonly actionsSource?: MediaActionsSource;
 }) {
   const gt = useGT();
@@ -77,6 +78,7 @@ function ShuttleMediaVideo(props: {
       paused={props.paused}
       resolveUri={props.resolvePlaybackUri}
       onPlaybackStart={props.onPlaybackStart}
+      onPlayingChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
       style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
     />
@@ -209,7 +211,10 @@ interface MediaVideoPlayerProps {
   readonly name: string;
   readonly thumbnailKey: string;
   readonly thumbnailVisible?: boolean;
+  /** Off screen: the native player pauses; the Shuttle player keeps playing (its row asks to stay mounted). */
   readonly visible?: boolean;
+  /** The Shuttle player started or stopped playing (a feed keeps its row mounted meanwhile). */
+  readonly onPlaybackActivityChange?: (active: boolean) => void;
   readonly unavailable?: boolean;
   readonly unavailableDetail?: string | undefined;
   readonly expanded?: boolean;
@@ -414,8 +419,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       name={props.name}
       layout={props.expanded || props.fitToVideo ? "fill" : "intrinsic"}
       autoPlay={!props.expanded || props.autoPlay === true}
-      paused={(props.paused ?? false) || mediaActions.sharing || props.visible === false}
+      paused={(props.paused ?? false) || mediaActions.sharing}
       onPlaybackStart={props.onPlaybackStart}
+      onPlaybackActivityChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
     />
   ) : (

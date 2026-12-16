@@ -327,7 +327,7 @@ it("pauses on screen blur and app inactivity without resuming on return", async 
   expect(player.replaceAsync).toHaveBeenCalledTimes(1);
 });
 
-it("plays a server video in the Shuttle player and pauses it on hide, blur and background", async () => {
+it("plays a server video in the Shuttle player that keeps playing off screen and in the background but pauses on blur", async () => {
   using screen = setup("thread", false, "https://media.example/clip.mp4");
   screen.render();
   const button = screen.container.querySelector("button");
@@ -343,15 +343,13 @@ it("plays a server video in the Shuttle player and pauses it on hide, blur and b
       .click(),
   );
   screen.render(false);
-  expect(pauses()).toBe(1);
+  screen.appState("background");
+  screen.appState("active");
+  expect(pauses()).toBe(0);
   screen.render(true);
   mocks.focused = false;
   screen.render();
-  expect(pauses()).toBe(2);
-  mocks.focused = true;
-  screen.render();
-  screen.appState("background");
-  expect(pauses()).toBe(3);
+  expect(pauses()).toBe(1);
   expect(mocks.webviews).toEqual([view]);
   expect(view.injected.some((code) => code.includes(".play("))).toBe(false);
 });
