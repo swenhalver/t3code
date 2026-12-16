@@ -10,6 +10,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import * as Device from "expo-device";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -36,6 +37,7 @@ import {
   videoFullscreenOrientation,
 } from "../../lib/videoFullscreenOrientation";
 import { useMediaActions } from "../../state/mediaActions";
+import { mediaPlaybackUrl } from "../../lib/mediaProxy";
 import { readShuttleDark, saveShuttleDark, useShuttleDark } from "./shuttleDark";
 import { shuttlePlaybackChanged, shuttlePositionSession } from "./shuttlePositionSession";
 import {
@@ -101,6 +103,8 @@ export interface ShuttlePlayerProps {
   readonly start?: ShuttleFilmState | null;
   /** Save and share in the full-screen title bar. */
   readonly actionsSource?: MediaActionsSource;
+  /** Identifies the file across re-signed URLs, so its cached bytes are reused (defaults to the URL sans query). */
+  readonly cacheKey?: string;
   /** A fresh URL for Retry (a signed URL may have expired). */
   readonly resolveUri?: () => Promise<string | null>;
   readonly onPlaybackStart?: () => void;
@@ -173,6 +177,26 @@ function callPage(webview: RefObject<WebView<object> | null>, method: PageMethod
   webview.current?.injectJavaScript(`try { ${call} } catch (e) {} true;`);
 }
 
+/** Signed URLs differ per mint; the file is the URL without its query and fragment. */
+function shuttleCacheKey(uri: string) {
+  return uri.replace(/[?#].*$/, "");
+}
+
+/** The cache's URL for `uri`, keeping a fragment such as #t= (the cache fetches without it). */
+function shuttlePlaybackUrl(key: string, uri: string) {
+  const hash = uri.indexOf("#");
+  const base = hash < 0 ? uri : uri.slice(0, hash);
+  const proxied = mediaPlaybackUrl(key, base);
+  return proxied === base ? uri : proxied + (hash < 0 ? "" : uri.slice(hash));
+}
+
+// Dev builds on a Simulator play silently: its sound comes out of the developer's Mac. The page's own mute button
+// cannot undo it. Never in a build for a real device.
+const SIMULATOR_SILENCE =
+  __DEV__ && !Device.isDevice
+    ? `(function(){var hush=function(e){var v=e.target;if(v instanceof HTMLMediaElement&&!v.muted)v.muted=true;};["loadstart","play","playing","volumechange"].forEach(function(t){document.addEventListener(t,hush,true);});})();true;`
+    : undefined;
+
 function releaseToken(token: RefObject<ReturnType<typeof acquireAudioSession> | null>) {
   const current = token.current;
   token.current = null;
@@ -185,12 +209,16 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
   const webview = useRef<WebView<object>>(null);
   const growable = props.layout === "intrinsic";
   const darkScope = shuttleDarkScope(scope);
+  const cacheKey = props.cacheKey ?? shuttleCacheKey(props.uri);
+  const playbackUrl = (uri: string) => shuttlePlaybackUrl(cacheKey, uri);
   // Built once per player: a new page would reload the WebView. Later changes go through injectJavaScript.
   const [page] = useState(() => {
     const dark = readShuttleDark(darkScope.key);
     const start = props.start;
+    const src = playbackUrl(props.uri);
     return shuttlePlayerPage({
-      src: props.uri,
+      src,
+      ...(src === props.uri ? {} : { identitySrc: props.uri }),
       kind: props.kind,
       title: props.title,
       environmentId: props.environmentId ?? scope?.environmentId ?? null,
@@ -210,11 +238,13 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
 
   // A newly minted URL for the same file, and theme changes, go to the running page (applied when paused).
   const sentUri = useRef(props.uri);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands a renewed file URL to the running WebView page instead of reloading it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands a renewed file URL to the media cache, or to the running WebView page when it streams directly
   useEffect(() => {
     if (sentUri.current === props.uri) return;
     sentUri.current = props.uri;
-    callPage(webview, "setSource", props.uri);
+    // Through the cache the page's URL stays the same; only the cache's upstream changes.
+    if (playbackUrl(props.uri) === props.uri) callPage(webview, "setSource", props.uri);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the cache key is fixed for this player
   }, [props.uri]);
   const themeKey = JSON.stringify(theme);
   const sentTheme = useRef(themeKey);
@@ -359,6 +389,7 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
         request.url === SHUTTLE_PLAYER_ORIGIN || request.url === "about:blank"
       }
       onMessage={onMessage}
+      injectedJavaScriptBeforeContentLoaded={SIMULATOR_SILENCE}
       onContentProcessDidTerminate={() => props.onFailure()}
       javaScriptEnabled
       domStorageEnabled
@@ -390,6 +421,7 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
         environmentId={props.environmentId ?? null}
         start={fullscreenFrom}
         actionsSource={props.actionsSource}
+        cacheKey={cacheKey}
         resolveUri={props.resolveUri}
         onExit={(state) => exitFullscreen(state ?? fullscreenFrom)}
       />
@@ -434,6 +466,7 @@ export function ShuttleFullscreen(props: {
   readonly environmentId: string | null;
   readonly start?: ShuttleFilmState | null;
   readonly actionsSource?: MediaActionsSource;
+  readonly cacheKey?: string;
   readonly resolveUri?: () => Promise<string | null>;
   /** With where the film is (null if it never reported). */
   readonly onExit: (state: ShuttleFilmState | null) => void;
@@ -521,6 +554,7 @@ export function ShuttleFullscreen(props: {
               fullscreen
               start={props.start}
               autoPlay={props.start ? props.start.playing : true}
+              cacheKey={props.cacheKey}
               paused={media.sharing}
               resolveUri={props.resolveUri}
               onExitFullscreen={(state) => {

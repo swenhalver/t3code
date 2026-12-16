@@ -12,6 +12,7 @@ import { VideoThumbnailImage } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
 import { fitVideoFrame } from "../lib/videoFrameFit";
 import { loadVideoThumbnail } from "../lib/videoThumbnails";
+import { cancelMediaPrefetch, prefetchMedia } from "../lib/mediaProxy";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
@@ -33,6 +34,7 @@ function ShuttleMediaVideo(props: {
   readonly onPlaybackStart?: () => void;
   readonly onPlaybackActivityChange?: (active: boolean) => void;
   readonly actionsSource?: MediaActionsSource;
+  readonly cacheKey?: string;
 }) {
   const gt = useGT();
   const [uri, setUri] = useState<string | null>(props.resolvePlaybackUri ? null : props.uri);
@@ -80,6 +82,7 @@ function ShuttleMediaVideo(props: {
       onPlaybackStart={props.onPlaybackStart}
       onPlayingChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
+      cacheKey={props.cacheKey}
       style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
     />
   );
@@ -405,6 +408,17 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     });
     return () => controller.abort();
   }, [props.thumbnailKey, sizeSource]);
+  // The start of a video on screen loads quietly in the background, so Play starts at once.
+  const prefetchUri =
+    props.visible !== false && !props.unavailable && isShuttlePlayableUri(props.uri)
+      ? props.uri
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the native media cache to load the start of an on-screen video and stops when it leaves
+  useEffect(() => {
+    if (prefetchUri === null) return;
+    prefetchMedia(props.thumbnailKey, prefetchUri);
+    return () => cancelMediaPrefetch(props.thumbnailKey);
+  }, [props.thumbnailKey, prefetchUri]);
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
   const shuttleUri =
@@ -423,6 +437,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       onPlaybackStart={props.onPlaybackStart}
       onPlaybackActivityChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
+      cacheKey={props.thumbnailKey}
     />
   ) : (
     <View

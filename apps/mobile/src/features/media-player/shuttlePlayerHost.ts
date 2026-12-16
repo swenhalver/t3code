@@ -70,6 +70,8 @@ export interface ShuttleHostConfig {
   readonly start?: { readonly t: number; readonly rate: number };
   /** Saved positions count only within this app session (see shuttlePositionSession). */
   readonly positionSession?: string;
+  /** The real file when src is the app's local media cache, so saved positions follow the file. */
+  readonly identitySrc?: string;
 }
 
 /** The page for one player: the vendored page with its settings in place of the host marker. */

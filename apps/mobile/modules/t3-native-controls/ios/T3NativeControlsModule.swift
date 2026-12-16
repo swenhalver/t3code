@@ -244,6 +244,22 @@ public final class T3NativeControlsModule: Module {
     return target == .landscapeRight ? "landscape-right" : target == .landscapeLeft ? "landscape-left" : "portrait"
   }
 
+  /// The Shuttle player streams through a loopback cache (see T3MediaProxy); nil leaves the WebView on `url`.
+  @JS
+  func mediaProxyUrl(key: String, url: String) -> String? {
+    T3MediaProxy.shared.url(key: key, upstream: url)
+  }
+
+  @JS
+  func mediaProxyPrefetch(key: String, url: String, bytes: Double) {
+    T3MediaProxy.shared.prefetch(key: key, upstream: url, bytes: Int(bytes))
+  }
+
+  @JS
+  func mediaProxyCancelPrefetch(key: String) {
+    T3MediaProxy.shared.cancelPrefetch(key: key)
+  }
+
   /// Landscape right is the picture turned a quarter clockwise from portrait (the device's top to the left).
   private static func clockwise(from orientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
     switch orientation {
