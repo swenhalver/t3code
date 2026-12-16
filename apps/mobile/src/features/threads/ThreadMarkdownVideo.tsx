@@ -49,7 +49,11 @@ export function ThreadMarkdownVideo(props: {
       thumbnailVisible={visible}
       visible={visible}
       onPlaybackStart={props.onPlaybackStart}
-      onPlaybackActivityChange={retainRow}
+      // A pause off screen keeps the row: an audio interruption pauses the page and resumes it on its own, and an
+      // unmounted row cannot resume.
+      onPlaybackActivityChange={(playing) => {
+        if (playing || feedVisible) retainRow(playing);
+      }}
       unavailable={"resource" in source && asset._tag === "Failure"}
       unavailableDetail={
         asset._tag === "Failure" && asset.reason === "missing-file-access"
