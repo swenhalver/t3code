@@ -37,12 +37,12 @@ import {
 } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
+import { resolveAppThemeIds, withAppVariantThemeOverrides } from "../../../lib/appVariantTheme";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
   normalizeMobileThemeMode,
-  resolveMobileThemeIds,
   type MobileThemeAppearance,
   type MobileThemeId,
   type MobileThemeIds,
@@ -126,7 +126,11 @@ function resolveThemeVariablesByAppearance(
   palettes: MaterialYouPalettes | null,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
-    const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
+    const base = withAppVariantThemeOverrides(
+      themeIds[appearance],
+      appearance,
+      getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS),
+    );
     return themeIds[appearance] === "material-you" && palettes
       ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
       : base;
@@ -223,7 +227,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
+  const resolvedThemeIds = resolveAppThemeIds(storedPreferences ?? {});
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
@@ -256,7 +260,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setThemeIdForAppearance = (appearance: MobileThemeAppearance, value: MobileThemeId) => {
     // Read at call time: a second pick before the next render must build on
     // the first one's optimistic write.
-    const selected = resolveMobileThemeIds(
+    const selected = resolveAppThemeIds(
       storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
     );
     updateThemePreferences(

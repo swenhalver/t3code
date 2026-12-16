@@ -11,11 +11,8 @@ import { AsyncResult } from "effect/reactivity";
 import { requireOptionalNativeModule } from "expo";
 
 import { connectPairingUrl } from "../../connection/onboarding";
-import {
-  createMobileThemePairPatch,
-  resolveMobileThemeIds,
-  type MobileThemeId,
-} from "../../lib/mobileTheme";
+import { createMobileThemePairPatch, type MobileThemeId } from "../../lib/mobileTheme";
+import { resolveAppThemeIds } from "../../lib/appVariantTheme";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -282,7 +279,7 @@ export function installShowcaseCapture(
 
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const storedPreferences = AsyncResult.isSuccess(preferences) ? preferences.value : null;
-    const themeIds = resolveMobileThemeIds(storedPreferences ?? {});
+    const themeIds = resolveAppThemeIds(storedPreferences ?? {});
     const themeApplied = isShowcaseThemeApplied({ launchRequestRead, requestedTheme, themeIds });
     // The write patches preferences optimistically, so the step it triggers
     // already sees the theme applied. A failed save rolls the patch back, and
