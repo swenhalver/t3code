@@ -126,7 +126,8 @@ iPhone and iPad, signed automatically by Swen's paid Apple team (`NTSBV995TU`). 
 widgets, share extension, push and Sign in with Apple entitlements, but it is self-contained: OTA
 updates are off, it is not tied to T3's EAS project, and it claims no T3 associated domains (so
 passkeys and `app.t3.codes` thread links do not open it). T3 Connect works with the
-repository-root `.env` copied from `.env.example`.
+repository-root `.env` copied from `.env.example`. It starts on the Ocean theme in light and dark
+(Swen's desktop "Ocean (Swen)" palette) until another theme is picked in Settings › Appearance.
 
 ```bash
 vp run ios:swen:release   # self-contained Release build on a connected iPhone or iPad
