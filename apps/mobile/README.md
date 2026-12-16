@@ -119,6 +119,20 @@ T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
 vp run ios:release
 ```
 
+### Personal `swen` variant (this fork)
+
+`APP_VARIANT=swen` builds `T3 Code Swen` (`com.swenhalver.t3code`, scheme `t3code-swen`) for
+iPhone and iPad, signed automatically by Swen's paid Apple team (`NTSBV995TU`). It keeps the
+widgets, share extension, push and Sign in with Apple entitlements, but it is self-contained: OTA
+updates are off, it is not tied to T3's EAS project, and it claims no T3 associated domains (so
+passkeys and `app.t3.codes` thread links do not open it). T3 Connect works with the
+repository-root `.env` copied from `.env.example`.
+
+```bash
+vp run ios:swen:release   # self-contained Release build on a connected iPhone or iPad
+vp run ios:swen           # debug dev client; start Metro with vp run start:swen
+```
+
 Build and run the local iOS preview app:
 
 ```bash

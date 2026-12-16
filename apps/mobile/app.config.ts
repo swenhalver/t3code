@@ -3,7 +3,7 @@ import type { ExpoConfig } from "expo/config";
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
-type AppVariant = "development" | "preview" | "production";
+type AppVariant = "development" | "preview" | "production" | "swen";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -71,6 +71,11 @@ const RELEASE_ASSETS = {
   androidNotificationColor: "#FFFFFF",
 } as const;
 
+// T3's Apple team and Expo project. Only variants with `t3Owned: true` use them, because T3's
+// EAS updates, app.t3.codes/.well-known and clerk.t3.codes only know T3's app identifiers.
+const T3_APPLE_TEAM_ID = "ARK85ZXQ4Z";
+const T3_EAS_PROJECT_ID = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
+
 const VARIANT_CONFIG = {
   development: {
     appName: "T3 Code Dev",
@@ -78,6 +83,8 @@ const VARIANT_CONFIG = {
     iosBundleIdentifier: "com.t3tools.t3code.dev",
     androidPackage: "com.t3tools.t3code.dev",
     relyingParty: "clerk.t3.codes",
+    appleTeamId: T3_APPLE_TEAM_ID,
+    t3Owned: true,
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
@@ -86,6 +93,8 @@ const VARIANT_CONFIG = {
     iosBundleIdentifier: "com.t3tools.t3code.preview",
     androidPackage: "com.t3tools.t3code.preview",
     relyingParty: "clerk.t3.codes",
+    appleTeamId: T3_APPLE_TEAM_ID,
+    t3Owned: true,
     assets: PREVIEW_ASSETS,
   },
   production: {
@@ -94,6 +103,20 @@ const VARIANT_CONFIG = {
     iosBundleIdentifier: "com.t3tools.t3code",
     androidPackage: "com.t3tools.t3code",
     relyingParty: "clerk.t3.codes",
+    appleTeamId: T3_APPLE_TEAM_ID,
+    t3Owned: true,
+    assets: RELEASE_ASSETS,
+  },
+  // Swen's personal build, signed by his own paid Apple team. It is self-contained (no OTA
+  // updates, no T3 EAS project) and claims no T3 domains, so passkeys and universal links are off.
+  swen: {
+    appName: "T3 Code Swen",
+    scheme: "t3code-swen",
+    iosBundleIdentifier: "com.swenhalver.t3code",
+    androidPackage: "com.swenhalver.t3code",
+    relyingParty: null,
+    appleTeamId: "NTSBV995TU",
+    t3Owned: false,
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -103,11 +126,12 @@ function resolveAppVariant(value: string | undefined): AppVariant {
     case "development":
     case "preview":
     case "production":
+    case "swen":
       return value;
     case undefined:
       return "production";
     default:
-      throw new Error("APP_VARIANT must be development, preview, or production.");
+      throw new Error("APP_VARIANT must be development, preview, production, or swen.");
   }
 }
 
@@ -246,24 +270,30 @@ const config: ExpoConfig = {
   orientation: "portrait",
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
-  updates: {
-    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
-    checkAutomatically: "ON_LOAD",
-    fallbackToCacheTimeout: 0,
-  },
+  updates: variant.t3Owned
+    ? {
+        enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
+        url: `https://u.expo.dev/${T3_EAS_PROJECT_ID}`,
+        checkAutomatically: "ON_LOAD",
+        fallbackToCacheTimeout: 0,
+      }
+    : { enabled: false },
   ios: {
     icon: variant.assets.iosIcon,
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
     // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
-    associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
-      `applinks:${HOSTED_APP_HOST}`,
-    ],
+    appleTeamId: variant.appleTeamId,
+    ...(variant.relyingParty
+      ? {
+          associatedDomains: [
+            `applinks:${variant.relyingParty}`,
+            `webcredentials:${variant.relyingParty}`,
+            `applinks:${HOSTED_APP_HOST}`,
+          ],
+        }
+      : {}),
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
     },
@@ -509,11 +539,11 @@ const config: ExpoConfig = {
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
     eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      ...(variant.t3Owned ? { projectId: T3_EAS_PROJECT_ID } : {}),
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
+  ...(variant.t3Owned ? { owner: "pingdotgg" } : {}),
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

@@ -21,7 +21,7 @@ async function loadConfig(variant: string | undefined) {
 
 it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(
-    "APP_VARIANT must be development, preview, or production.",
+    "APP_VARIANT must be development, preview, production, or swen.",
   );
 });
 
@@ -42,4 +42,18 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("keeps the swen variant self-contained and off T3's team, domains and EAS project", async () => {
+  const config = await loadConfig("swen");
+  expect(config.ios?.bundleIdentifier).toBe("com.swenhalver.t3code");
+  expect(config.android?.package).toBe("com.swenhalver.t3code");
+  expect(config.scheme).toBe("t3code-swen");
+  expect(config.ios?.appleTeamId).toBe("NTSBV995TU");
+  expect(config.ios?.supportsTablet).toBe(true);
+  expect(config.ios?.associatedDomains).toBeUndefined();
+  expect(config.updates).toEqual({ enabled: false });
+  expect(config.owner).toBeUndefined();
+  expect(config.extra?.eas?.projectId).toBeUndefined();
+  expect(config.extra?.appVariant).toBe("swen");
 });
