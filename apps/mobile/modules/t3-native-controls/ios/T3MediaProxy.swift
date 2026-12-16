@@ -59,6 +59,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var begin: Int
     var offset: Int
     var ok = false
+    /// The server's answer was refused (an error status or a size or range that makes no sense).
+    var rejected = false
 
     init(job: Job, task: URLSessionDataTask) {
       self.job = job
@@ -338,27 +340,33 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       return completionHandler(.cancel)
     }
     let entry = transfer.job.entry
+    let reject = {
+      transfer.rejected = true
+      completionHandler(.cancel)
+    }
     switch http.statusCode {
     case 206:
       let range = http.value(forHTTPHeaderField: "Content-Range") ?? ""
-      if let total = range.split(separator: "/").last.flatMap({ Int($0) }) {
+      if let total = range.split(separator: "/").last.flatMap({ Int($0) }).flatMap(Self.saneSize) {
         // A different size means the file was replaced: what was cached is from the old one.
         if let size = entry.size, size != total { entry.have.removeAll() }
         entry.size = total
       }
-      if let start = range.split(separator: " ").last?.split(separator: "-").first.flatMap({ Int($0) }) {
-        transfer.begin = start
-      }
+      guard let size = entry.size,
+            let start = range.split(separator: " ").last?.split(separator: "-").first.flatMap({ Int($0) }),
+            start >= 0, start < size
+      else { return reject() }
+      transfer.begin = start
     case 200:
       transfer.begin = 0
-      if http.expectedContentLength > 0 { entry.size = Int(http.expectedContentLength) }
+      if let size = Self.saneSize(Int(http.expectedContentLength)) { entry.size = size }
     default:
-      return completionHandler(.cancel)
+      return reject()
     }
     if let type = http.value(forHTTPHeaderField: "Content-Type") { entry.contentType = type }
     transfer.offset = transfer.begin
     transfer.ok = entry.size != nil
-    completionHandler(transfer.ok ? .allow : .cancel)
+    if transfer.ok { completionHandler(.allow) } else { reject() }
   }
 
   /// Bytes are stored as they arrive and each finished chunk is handed to whoever waits for it, so playback never
@@ -386,7 +394,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     guard let transfer = transfers.removeValue(forKey: task.taskIdentifier) else { return }
     let cancelled = (error as? URLError)?.code == .cancelled
-    finish(transfer, completed: error == nil && transfer.ok, counts: !cancelled)
+    finish(transfer, completed: error == nil && transfer.ok, counts: !cancelled || transfer.rejected)
   }
 
   private func whenAvailable(_ entry: Entry, _ chunk: Int, _ done: @escaping (Bool) -> Void) {
@@ -550,6 +558,11 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private static func head(status: String, headers: [String: String]) -> Data {
     let lines = headers.map { "\($0.key): \($0.value)" }.joined(separator: "\r\n")
     return Data("HTTP/1.1 \(status)\r\n\(lines)\r\n\r\n".utf8)
+  }
+
+  /// A file size from the server, or nil when it is not one a real file could have (it feeds chunk arithmetic).
+  private static func saneSize(_ bytes: Int) -> Int? {
+    bytes > 0 && bytes <= 64 << 30 ? bytes : nil
   }
 
   private struct ByteRange {
