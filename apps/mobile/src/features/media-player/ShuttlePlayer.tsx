@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -67,6 +68,14 @@ import {
 } from "./shuttlePlayerHost";
 import { ShuttleThreadScopeContext, ThreadMediaMessageContext } from "./shuttleThreadScope";
 import { adoptNowPlaying, handOffNowPlaying, peekNowPlaying } from "./nowPlaying";
+import {
+  shuttleCarrierStandby,
+  shuttleCarrierState,
+  shuttleCarrierStop,
+  shuttleCarrierSupported,
+  subscribeShuttleCarrier,
+  type ShuttleCarrierEvent,
+} from "./shuttleCarrier";
 
 // The app's theme tokens under the names the player's CSS reads (T3's web theme variables).
 const THEME_TOKENS = [
@@ -195,7 +204,10 @@ type PageMethod =
   | "setTheme"
   | "setDark"
   | "resume"
-  | "appState";
+  | "appState"
+  | "carrierWarm"
+  | "carrierFailed"
+  | "carrierReturn";
 
 function callPage(webview: RefObject<WebView<object> | null>, method: PageMethod, arg?: unknown) {
   const call = `window.__t3ShuttleMobile && window.__t3ShuttleMobile.${method}(${arg === undefined ? "" : JSON.stringify(arg)});`;
@@ -277,6 +289,7 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
         ? { fullscreen: true, rotatable: canRotateFullscreenVideo }
         : {}),
       ...(start ? { start: { t: start.t, rate: start.rate } } : {}),
+      ...(shuttleCarrierSupported && props.kind === "video" ? { nativeCarrier: true } : {}),
     });
   });
   const mobileCall = (method: PageMethod, arg?: unknown) => callPage(webview, method, arg);
@@ -327,7 +340,23 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
   const token = useRef<ReturnType<typeof acquireAudioSession> | null>(null);
   const release = () => releaseToken(token);
   const reportedPlaying = useRef(false);
+  // The app's native carrier has (or is taking) the film's sound off screen; it owns the playing state meanwhile.
+  const carrierId = useId();
+  // Where the film was last seen playing (the page's report, or the carrier's off screen).
+  const lastState = useRef<{ state: ShuttleFilmState; at: number } | null>(null);
+  const carrier = useRef({ engaged: false, away: false });
+  const reportPlaying = (now: boolean) => {
+    if (reportedPlaying.current !== now) {
+      reportedPlaying.current = now;
+      shuttlePlaybackChanged(now);
+    }
+    setPlaying(now);
+    props.onPlayingChange?.(now);
+  };
   const onPlayback = useEffectEvent((now: boolean) => {
+    // Off screen the carrier plays on the session this player holds (its own events report playing): never released
+    // under it.
+    if (carrier.current.engaged && AppState.currentState === "background") return;
     if (reportedPlaying.current !== now) {
       reportedPlaying.current = now;
       shuttlePlaybackChanged(now);
@@ -365,15 +394,87 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
     [],
   );
 
-  // iOS pauses a WebView <video> with sound when the app leaves the screen; told the app left, the page carries the
-  // sound on in an <audio> until it is back (the page's mobile shell).
+  // iOS pauses a WebView <video> with sound when the app leaves the screen. The app's own AVPlayer carries the sound
+  // meanwhile without a gap either way (shuttleCarrier); the page's <audio> carrier is the fallback.
+  const takeBack = useEffectEvent(async () => {
+    const state = await shuttleCarrierState(carrierId);
+    if (state === null || state.phase === "idle" || state.phase === "warming") {
+      carrier.current = { engaged: false, away: false };
+      return;
+    }
+    mobileCall("carrierReturn", state);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the app's foreground/background state to the running WebView page
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) =>
-      callPage(webview, "appState", state),
-    );
+    const subscription = AppState.addEventListener("change", (state) => {
+      callPage(webview, "appState", state);
+      if (state === "active" && carrier.current.engaged) void takeBack();
+    });
     return () => subscription.remove();
   }, []);
+  const awayCheck = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onCarrier = useEffectEvent((event: ShuttleCarrierEvent) => {
+    if (event.id !== carrierId) return;
+    switch (event.type) {
+      case "warm":
+        carrier.current = { engaged: true, away: false };
+        mobileCall("carrierWarm");
+        return;
+      case "live":
+        carrier.current.engaged = true;
+        // WebKit pauses the film as the app leaves; should it play on (and the page never say so), two sounds would.
+        if (awayCheck.current) clearTimeout(awayCheck.current);
+        awayCheck.current = setTimeout(() => {
+          if (carrier.current.away || AppState.currentState === "active") return;
+          shuttleCarrierStop(carrierId, false);
+          carrier.current = { engaged: false, away: false };
+        }, 2500);
+        return;
+      case "failed":
+        carrier.current = { engaged: false, away: false };
+        mobileCall("carrierFailed");
+        return;
+      case "state":
+        lastState.current = {
+          state: { t: event.t, rate: event.rate, playing: event.playing },
+          at: Date.now(),
+        };
+        reportPlaying(event.playing);
+        return;
+      case "returning":
+        return;
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the app's native carrier and stops it when the player goes away
+  useEffect(() => {
+    if (!shuttleCarrierSupported) return;
+    const unsubscribe = subscribeShuttleCarrier(onCarrier);
+    return () => {
+      unsubscribe();
+      if (awayCheck.current) clearTimeout(awayCheck.current);
+      shuttleCarrierStandby(carrierId, null);
+      shuttleCarrierStop(carrierId, false);
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the carrier id is fixed for this player
+  }, []);
+  const standBy = (state: Extract<ReturnType<typeof parseShuttleMessage>, { type: "state" }>) => {
+    if (!shuttleCarrierSupported || props.kind !== "video") return;
+    // The film's own pause as the app leaves is not a reason to stand down; the carrier has it by then.
+    if (AppState.currentState === "background") return;
+    if (!state.carry || !state.playing) {
+      shuttleCarrierStandby(carrierId, null);
+      return;
+    }
+    shuttleCarrierStandby(carrierId, {
+      url: playbackUrl(props.uri).replace(/#.*$/, ""),
+      title: props.title,
+      t: state.t,
+      rate: state.rate,
+      at: state.at,
+      duration: state.d ?? 0,
+      skip: state.skip,
+    });
+  };
 
   // The page keeps its position when the screen or the caller pauses it. Leaving the app does not pause it.
   const focused = useScreenFocused();
@@ -383,7 +484,6 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
 
   // Leaving the thread while it plays hands the sound to the app's now-playing player; coming back takes it back.
   const messageId = useContext(ThreadMediaMessageContext);
-  const lastState = useRef<{ state: ShuttleFilmState; at: number } | null>(null);
   const handOff = useEffectEvent(() => {
     if (props.fullscreen === true || scope === null || threadId === null) return;
     if (!reportedPlaying.current) return;
@@ -454,14 +554,24 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
         return;
       }
       case "state": {
-        const { type: _type, ...state } = message;
-        lastState.current = {
-          state: { t: state.t, rate: state.rate, playing: state.playing },
-          at: Date.now(),
-        };
+        const { type: _type, at: _at, carry: _carry, skip: _skip, ...state } = message;
+        if (!carrier.current.engaged) {
+          lastState.current = {
+            state: { t: state.t, rate: state.rate, playing: state.playing },
+            at: Date.now(),
+          };
+        }
         props.onState?.(state);
+        standBy(message);
         return;
       }
+      case "away":
+        carrier.current.away = true;
+        return;
+      case "carrierDone":
+        shuttleCarrierStop(carrierId, true);
+        carrier.current = { engaged: false, away: false };
+        return;
       case "rotate":
         videoFullscreenOrientation("rotate");
         return;

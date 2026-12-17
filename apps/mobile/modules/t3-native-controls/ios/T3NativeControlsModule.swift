@@ -17,7 +17,14 @@ public final class T3NativeControlsModule: Module {
   private var finishedFilePreview: String?
 
   public func definition() -> ModuleDefinition {
-    Events("videoPlaybackChange")
+    Events("videoPlaybackChange", "shuttleCarrier")
+    OnCreate {
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated {
+          T3ShuttleCarrier.shared.emit = { body in self?.sendEvent("shuttleCarrier", body) }
+        }
+      }
+    }
     Constants {
       if #available(iOS 26.0, *) {
         return [
@@ -58,6 +65,19 @@ public final class T3NativeControlsModule: Module {
     View(T3ScrollEdgeBleedView.self) {
       ViewName("ScrollEdgeBleed")
     }
+
+    // The Shuttle player's sound off screen (see T3ShuttleCarrier).
+    AsyncFunction("shuttleCarrierStandby") { (id: String, info: [String: Any]?) in
+      MainActor.assumeIsolated { T3ShuttleCarrier.shared.setStandby(id: id, info: info) }
+    }.runOnQueue(.main)
+
+    AsyncFunction("shuttleCarrierState") { (id: String) -> [String: Any]? in
+      MainActor.assumeIsolated { T3ShuttleCarrier.shared.state(id: id) }
+    }.runOnQueue(.main)
+
+    AsyncFunction("shuttleCarrierStop") { (id: String, fade: Bool) in
+      MainActor.assumeIsolated { T3ShuttleCarrier.shared.stop(id: id, fade: fade) }
+    }.runOnQueue(.main)
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 

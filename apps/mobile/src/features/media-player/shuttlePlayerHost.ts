@@ -75,6 +75,8 @@ export interface ShuttleHostConfig {
   readonly positionSession?: string;
   /** The real file when src is the app's local media cache, so saved positions follow the file. */
   readonly identitySrc?: string;
+  /** iOS: the app carries the film's sound in its own player while off screen (see shuttleCarrier). */
+  readonly nativeCarrier?: boolean;
 }
 
 /** The page for one player: the vendored page with its settings in place of the host marker. */
@@ -96,7 +98,17 @@ export type ShuttleMessage =
   | { readonly type: "error"; readonly code: number }
   | { readonly type: "dark"; readonly on: boolean }
   | ({ readonly type: "fullscreen" } & ShuttleFilmState)
-  | ({ readonly type: "state"; readonly d: number | null } & ShuttleFilmState)
+  | ({
+      readonly type: "state";
+      readonly d: number | null;
+      /** When t was read (the page's Date.now()). */
+      readonly at: number;
+      /** A video with sound playing on screen: the app's native carrier stands by for it. */
+      readonly carry: boolean;
+      readonly skip: number;
+    } & ShuttleFilmState)
+  | { readonly type: "away" }
+  | { readonly type: "carrierDone" }
   | { readonly type: "rotate" }
   | { readonly type: "controls"; readonly visible: boolean };
 
@@ -138,10 +150,21 @@ export function parseShuttleMessage(data: string): ShuttleMessage | null {
         playing: message.playing === true,
       };
       if (message.type === "fullscreen") return { type: "fullscreen", ...state };
-      return { type: "state", ...state, d: finite(message.d) && message.d > 0 ? message.d : null };
+      return {
+        type: "state",
+        ...state,
+        d: finite(message.d) && message.d > 0 ? message.d : null,
+        at: finite(message.at) ? message.at : Date.now(),
+        carry: message.carry === true,
+        skip: finite(message.skip) && message.skip > 0 ? message.skip : 10,
+      };
     }
     case "rotate":
       return { type: "rotate" };
+    case "away":
+      return { type: "away" };
+    case "carrierDone":
+      return { type: "carrierDone" };
     case "controls":
       return { type: "controls", visible: message.visible !== false };
     default:
