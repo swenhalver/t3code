@@ -1,0 +1,561 @@
+import AVFoundation
+import CoreImage
+import ExpoModulesCore
+import MediaPlayer
+import UIKit
+
+/// The T3 Shuttle player's one native player: a single AVPlayer that decodes and plays the film (or audio file) the
+/// app is playing, its picture and its sound, wherever it shows. Players on screen (`T3ShuttleVideoView`) attach a layer
+/// to it while it plays their item; leaving the screen or the app never reloads or hands it on, so the sound runs on
+/// without a gap, like YouTube's mini player. One item at a time: loading another replaces it.
+///
+/// JS owns the shared audio session's ownership (see shuttleEngine.ts) and the controls; this owns playback, the lock
+/// screen's Now Playing and its remote commands. In the background every layer lets go of the player, so iOS keeps the
+/// sound playing (a visible AVPlayerLayer would pause it).
+@MainActor
+final class T3ShuttleEngine: NSObject {
+  static let shared = T3ShuttleEngine()
+
+  /// `shuttleEngine` events for JS: the current item's state (see `snapshot`).
+  var emit: (([String: Any]) -> Void)?
+
+  struct Item {
+    let key: String
+    let url: URL
+    var title: String
+    let kind: String
+  }
+
+  let player = AVPlayer()
+  private(set) var item: Item?
+  private(set) var inBackground = UIApplication.shared.applicationState == .background
+  private var skip: Double = 5
+  private var loop = false
+  private var dark = false
+  private var rate: Float = 1
+  private var ended = false
+  private var failed = false
+  /// Where the last jump is headed while its seek runs, so quick skips add up.
+  private var seekTarget: Double?
+  private var pendingStart: (t: Double, play: Bool)?
+  private var resumeAfterInterruption = false
+  private var generation = 0
+  private var playerObservation: NSKeyValueObservation?
+  private var itemObservation: NSKeyValueObservation?
+  private var endObserver: NSObjectProtocol?
+  private var timeObserver: Any?
+  private var commandTargets: [(MPRemoteCommand, Any)] = []
+  private let surfaces = NSHashTable<T3ShuttleVideoView>.weakObjects()
+
+  override private init() {
+    super.init()
+    player.actionAtItemEnd = .pause
+    #if targetEnvironment(simulator)
+    // A Simulator's sound comes out of the developer's Mac.
+    player.isMuted = true
+    #endif
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+    center.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+    center.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+    playerObservation = player.observe(\.timeControlStatus, options: [.new]) { _, _ in
+      DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.changed() } }
+    }
+    timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { _ in
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.tick() }
+    }
+  }
+
+  // MARK: - JS API
+
+  /// Loads `key` (a no-op for the item already loaded, which only takes the new settings), from `t` at `rate`.
+  func load(key: String, info: [String: Any]) {
+    let title = info["title"] as? String ?? ""
+    if let current = item, current.key == key, !failed {
+      item?.title = title
+      apply(info)
+      if info["play"] as? Bool == true { play() }
+      return
+    }
+    guard let text = info["url"] as? String, let url = URL(string: text) else { return }
+    close()
+    item = Item(key: key, url: url, title: title, kind: info["kind"] as? String ?? "video")
+    generation += 1
+    rate = Float(max(0.25, min(16, info["rate"] as? Double ?? 1)))
+    loop = false
+    dark = false
+    apply(info)
+    pendingStart = (max(0, info["t"] as? Double ?? 0), info["play"] as? Bool == true)
+    let playerItem = AVPlayerItem(asset: AVURLAsset(url: url))
+    playerItem.audioTimePitchAlgorithm = .timeDomain
+    player.replaceCurrentItem(with: playerItem)
+    #if !targetEnvironment(simulator)
+    player.isMuted = false
+    #endif
+    let generation = generation
+    itemObservation = playerItem.observe(\.status, options: [.initial, .new]) { _, _ in
+      DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.statusChanged(generation) } }
+    }
+    endObserver = NotificationCenter.default.addObserver(
+      forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main
+    ) { _ in
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.reachedEnd(generation) }
+    }
+    registerCommands()
+    for surface in surfaces.allObjects { surface.engineChanged() }
+    changed()
+  }
+
+  /// The deck's and the now-playing bar's commands for `key` (ignored for any other item).
+  func command(key: String, name: String, value: Double) {
+    let actions: [String: (T3ShuttleEngine) -> Void] = [
+      "play": { $0.play(key: key) },
+      "pause": { $0.pause(key: key) },
+      "seek": { $0.seek(key: key, to: value) },
+      "skip": { $0.skip(key: key, by: value) },
+      "rate": { $0.setRate(key: key, value) },
+      "mute": { $0.setMuted(key: key, value != 0) },
+      "loop": { $0.setLoop(key: key, value != 0) },
+      "dark": { $0.setDark(key: key, value != 0) },
+      "stop": { $0.stop(key: key) },
+    ]
+    actions[name]?(self)
+  }
+
+  func play(key: String) { if item?.key == key { play() } }
+  func pause(key: String) { if item?.key == key { player.pause() } }
+
+  func seek(key: String, to t: Double) {
+    guard item?.key == key else { return }
+    seek(to: t)
+  }
+
+  /// Jumps by `seconds` from where the last jump is headed (or the playhead): quick taps add up.
+  func skip(key: String, by delta: Double) {
+    guard item?.key == key else { return }
+    seek(to: (seekTarget ?? seconds(of: player.currentTime())) + delta)
+  }
+
+  func setRate(key: String, _ value: Double) {
+    guard item?.key == key else { return }
+    rate = Float(max(0.25, min(16, value)))
+    player.defaultRate = rate
+    if player.timeControlStatus != .paused { player.rate = rate }
+    changed()
+  }
+
+  func setMuted(key: String, _ muted: Bool) {
+    guard item?.key == key else { return }
+    #if !targetEnvironment(simulator)
+    player.isMuted = muted
+    #endif
+    changed()
+  }
+
+  func setLoop(key: String, _ on: Bool) {
+    guard item?.key == key else { return }
+    loop = on
+    changed()
+  }
+
+  func setDark(key: String, _ on: Bool) {
+    guard item?.key == key, dark != on else { return }
+    dark = on
+    applyDark()
+    changed()
+  }
+
+  /// The lock screen's skip length (the player's Skip setting).
+  func setSkip(_ seconds: Double) {
+    guard seconds > 0, seconds != skip else { return }
+    skip = seconds
+    let center = MPRemoteCommandCenter.shared()
+    center.skipForwardCommand.preferredIntervals = [NSNumber(value: skip)]
+    center.skipBackwardCommand.preferredIntervals = [NSNumber(value: skip)]
+  }
+
+  func stop(key: String) {
+    guard item?.key == key else { return }
+    close()
+    emit?(["key": key, "stopped": true])
+  }
+
+  func snapshot() -> [String: Any]? {
+    guard let item else { return nil }
+    let playerItem = player.currentItem
+    let duration = playerItem.map { seconds(of: $0.duration) } ?? 0
+    let size = playerItem?.presentationSize ?? .zero
+    return [
+      "key": item.key,
+      "t": seekTarget ?? seconds(of: player.currentTime()),
+      "d": duration,
+      "playing": player.timeControlStatus != .paused,
+      "buffering": player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+      "rate": Double(rate),
+      "muted": player.isMuted,
+      "loop": loop,
+      "dark": dark,
+      "ended": ended,
+      "error": failed,
+      "width": Double(size.width),
+      "height": Double(size.height),
+    ]
+  }
+
+  // MARK: - Surfaces
+
+  func attach(_ surface: T3ShuttleVideoView) { surfaces.add(surface) }
+  func detach(_ surface: T3ShuttleVideoView) { surfaces.remove(surface) }
+
+  // MARK: - Playback
+
+  private func apply(_ info: [String: Any]) {
+    if let value = info["skip"] as? Double { setSkip(value) }
+    if let value = info["loop"] as? Bool { loop = value }
+    if let value = info["dark"] as? Bool, value != dark {
+      dark = value
+      applyDark()
+    }
+    if let value = info["rate"] as? Double, item != nil, pendingStart == nil {
+      rate = Float(max(0.25, min(16, value)))
+      player.defaultRate = rate
+    }
+  }
+
+  private func play() {
+    guard let playerItem = player.currentItem else { return }
+    let session = AVAudioSession.sharedInstance()
+    if session.category != .playback {
+      try? session.setCategory(.playback, mode: .default, options: [])
+    }
+    try? session.setActive(true)
+    if pendingStart != nil {
+      pendingStart?.play = true
+      return
+    }
+    if ended || seconds(of: player.currentTime()) >= seconds(of: playerItem.duration) - 0.05 {
+      ended = false
+      player.seek(to: .zero)
+    }
+    player.defaultRate = rate
+    player.playImmediately(atRate: rate)
+    changed()
+  }
+
+  private func seek(to t: Double) {
+    guard let playerItem = player.currentItem else { return }
+    let duration = seconds(of: playerItem.duration)
+    let target = max(0, duration > 0 ? min(t, duration - 0.05) : t)
+    seekTarget = target
+    ended = false
+    let generation = generation
+    player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { done in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          let engine = T3ShuttleEngine.shared
+          guard engine.generation == generation, done || engine.seekTarget == target else { return }
+          if engine.seekTarget == target { engine.seekTarget = nil }
+          engine.changed()
+        }
+      }
+    }
+    changed()
+  }
+
+  private func statusChanged(_ generation: Int) {
+    guard generation == self.generation, let playerItem = player.currentItem else { return }
+    switch playerItem.status {
+    case .readyToPlay:
+      applyDark()
+      if let start = pendingStart {
+        pendingStart = nil
+        if start.t > 0.05 { seek(to: start.t) }
+        player.defaultRate = rate
+        if start.play { play() }
+      }
+      changed()
+    case .failed:
+      failed = true
+      pendingStart = nil
+      changed()
+    default:
+      break
+    }
+  }
+
+  private func reachedEnd(_ generation: Int) {
+    guard generation == self.generation else { return }
+    if loop {
+      player.seek(to: .zero)
+      player.playImmediately(atRate: rate)
+      return
+    }
+    ended = true
+    changed()
+  }
+
+  /// Dark mode turns the picture's colours over (light scores on black), as the desktop's invert + hue-rotate does.
+  private func applyDark() {
+    guard let playerItem = player.currentItem, item?.kind == "video" else { return }
+    guard dark else {
+      playerItem.videoComposition = nil
+      return
+    }
+    let generation = generation
+    let asset = playerItem.asset
+    Task { @MainActor in
+      guard let composition = try? await AVVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { request in
+        request.finish(with: T3ShuttleEngine.inverted(request.sourceImage), context: nil)
+      }) else { return }
+      let engine = T3ShuttleEngine.shared
+      guard engine.generation == generation, engine.dark, engine.player.currentItem === playerItem else { return }
+      playerItem.videoComposition = composition
+    }
+  }
+
+  nonisolated static func inverted(_ image: CIImage) -> CIImage {
+    image.applyingFilter("CIColorInvert").applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: Float.pi])
+  }
+
+  private func close() {
+    generation += 1
+    itemObservation = nil
+    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+    endObserver = nil
+    player.pause()
+    player.replaceCurrentItem(with: nil)
+    item = nil
+    ended = false
+    failed = false
+    seekTarget = nil
+    pendingStart = nil
+    resumeAfterInterruption = false
+    unregisterCommands()
+    for surface in surfaces.allObjects { surface.engineChanged() }
+  }
+
+  private func tick() {
+    guard item != nil, player.timeControlStatus != .paused || seekTarget != nil else { return }
+    changed()
+  }
+
+  private func changed() {
+    guard let body = snapshot() else { return }
+    emit?(body)
+    updateNowPlaying()
+  }
+
+  // MARK: - App state
+
+  @objc private func didEnterBackground() {
+    inBackground = true
+    for surface in surfaces.allObjects { surface.engineChanged() }
+  }
+
+  @objc private func willEnterForeground() {
+    inBackground = false
+    for surface in surfaces.allObjects { surface.engineChanged() }
+  }
+
+  @objc nonisolated private func interrupted(_ notification: Notification) {
+    guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+      let type = AVAudioSession.InterruptionType(rawValue: raw)
+    else { return }
+    let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+    let resume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        let engine = T3ShuttleEngine.shared
+        guard engine.item != nil else { return }
+        if type == .began {
+          engine.resumeAfterInterruption = engine.player.timeControlStatus != .paused
+        } else if resume, engine.resumeAfterInterruption {
+          engine.resumeAfterInterruption = false
+          engine.play()
+        }
+      }
+    }
+  }
+
+  // MARK: - Lock screen
+
+  private func registerCommands() {
+    guard commandTargets.isEmpty else { return }
+    let center = MPRemoteCommandCenter.shared()
+    center.skipForwardCommand.preferredIntervals = [NSNumber(value: skip)]
+    center.skipBackwardCommand.preferredIntervals = [NSNumber(value: skip)]
+    let handlers: [(MPRemoteCommand, @MainActor (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus)] = [
+      (center.playCommand, { _ in T3ShuttleEngine.shared.remote { $0.play() } }),
+      (center.pauseCommand, { _ in T3ShuttleEngine.shared.remote { $0.player.pause() } }),
+      (center.togglePlayPauseCommand, { _ in
+        T3ShuttleEngine.shared.remote { engine in
+          if engine.player.timeControlStatus == .paused { engine.play() } else { engine.player.pause() }
+        }
+      }),
+      (center.skipForwardCommand, { event in
+        let by = (event as? MPSkipIntervalCommandEvent)?.interval ?? T3ShuttleEngine.shared.skip
+        return T3ShuttleEngine.shared.remote { engine in
+          if let key = engine.item?.key { engine.skip(key: key, by: by) }
+        }
+      }),
+      (center.skipBackwardCommand, { event in
+        let by = (event as? MPSkipIntervalCommandEvent)?.interval ?? T3ShuttleEngine.shared.skip
+        return T3ShuttleEngine.shared.remote { engine in
+          if let key = engine.item?.key { engine.skip(key: key, by: -by) }
+        }
+      }),
+      (center.changePlaybackPositionCommand, { event in
+        guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+        return T3ShuttleEngine.shared.remote { $0.seek(to: event.positionTime) }
+      }),
+    ]
+    for (command, handler) in handlers {
+      command.isEnabled = true
+      let target = command.addTarget { event in MainActor.assumeIsolated { handler(event) } }
+      commandTargets.append((command, target))
+    }
+    center.nextTrackCommand.isEnabled = false
+    center.previousTrackCommand.isEnabled = false
+  }
+
+  private func remote(_ action: (T3ShuttleEngine) -> Void) -> MPRemoteCommandHandlerStatus {
+    guard item != nil else { return .noActionableNowPlayingItem }
+    action(self)
+    return .success
+  }
+
+  private func unregisterCommands() {
+    for (command, target) in commandTargets {
+      command.removeTarget(target)
+      command.isEnabled = false
+    }
+    commandTargets = []
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+  }
+
+  private func updateNowPlaying() {
+    guard let item, let playerItem = player.currentItem else { return }
+    let playing = player.timeControlStatus != .paused
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: item.title,
+      MPMediaItemPropertyArtist: "T3 Code",
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: seekTarget ?? seconds(of: player.currentTime()),
+      MPNowPlayingInfoPropertyPlaybackRate: playing ? Double(rate) : 0,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
+      MPNowPlayingInfoPropertyMediaType: (item.kind == "audio" ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
+    ]
+    let duration = seconds(of: playerItem.duration)
+    if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
+  }
+
+  private func seconds(of time: CMTime) -> Double {
+    let value = time.seconds
+    return value.isFinite ? max(0, value) : 0
+  }
+}
+
+/// Where a Shuttle player shows its picture: the engine's player while it plays this view's item (`playerKey`), else
+/// a still of the file at `posterTime`. Reports the file's shape and length as soon as they load (`onMetadata`), so the
+/// player is laid out before anything plays.
+final class T3ShuttleVideoView: ExpoView {
+  let onMetadata = EventDispatcher()
+
+  private let playerLayer = AVPlayerLayer()
+  private let poster = UIImageView()
+  private var readyObservation: NSKeyValueObservation?
+  private var posterTask: Task<Void, Never>?
+  private var posterImage: CGImage?
+  private var loadedSource: String?
+
+  var playerKey = "" { didSet { if playerKey != oldValue { engineChanged() } } }
+  var source = "" { didSet { if source != oldValue { loadSource() } } }
+  var posterTime = 0.0
+  var inverted = false { didSet { if inverted != oldValue { drawPoster() } } }
+
+  required init(appContext: AppContext? = nil) {
+    super.init(appContext: appContext)
+    clipsToBounds = true
+    isUserInteractionEnabled = false
+    backgroundColor = .clear
+    poster.contentMode = .scaleAspectFit
+    poster.frame = bounds
+    poster.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(poster)
+    playerLayer.videoGravity = .resizeAspect
+    layer.addSublayer(playerLayer)
+    readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] _, _ in
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.updatePoster() } }
+    }
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { T3ShuttleEngine.shared.attach(self) } else { T3ShuttleEngine.shared.detach(self) }
+    engineChanged()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    playerLayer.frame = bounds
+    CATransaction.commit()
+  }
+
+  /// The engine loaded, replaced or stopped an item, or the app came or went.
+  func engineChanged() {
+    let engine = T3ShuttleEngine.shared
+    let live = window != nil && !engine.inBackground && !playerKey.isEmpty && engine.item?.key == playerKey
+    if live, playerLayer.player !== engine.player { playerLayer.player = engine.player }
+    if !live, playerLayer.player != nil { playerLayer.player = nil }
+    updatePoster()
+  }
+
+  private func updatePoster() {
+    poster.isHidden = playerLayer.player != nil && playerLayer.isReadyForDisplay
+  }
+
+  private func loadSource() {
+    posterTask?.cancel()
+    posterImage = nil
+    poster.image = nil
+    guard let url = URL(string: source), !source.isEmpty else { return }
+    let at = posterTime
+    posterTask = Task { @MainActor [weak self] in
+      let asset = AVURLAsset(url: url)
+      guard let loaded = try? await asset.load(.duration, .tracks) else { return }
+      let duration = loaded.0
+      var width = 0.0
+      var height = 0.0
+      if let track = loaded.1.first(where: { $0.mediaType == .video }),
+        let geometry = try? await track.load(.naturalSize, .preferredTransform) {
+        let shown = geometry.0.applying(geometry.1)
+        width = abs(shown.width)
+        height = abs(shown.height)
+      }
+      guard let self, !Task.isCancelled else { return }
+      let seconds = duration.seconds.isFinite ? duration.seconds : 0
+      self.onMetadata(["width": width, "height": height, "duration": seconds])
+      guard width > 0 else { return }
+      let generator = AVAssetImageGenerator(asset: asset)
+      generator.appliesPreferredTrackTransform = true
+      generator.maximumSize = CGSize(width: 1280, height: 1280)
+      let time = CMTime(seconds: max(0.05, min(at, max(0, seconds - 0.1))), preferredTimescale: 600)
+      guard let still = try? await generator.image(at: time), !Task.isCancelled else { return }
+      self.posterImage = still.image
+      self.drawPoster()
+    }
+  }
+
+  private func drawPoster() {
+    guard let posterImage else { return }
+    guard inverted else {
+      poster.image = UIImage(cgImage: posterImage)
+      return
+    }
+    let image = T3ShuttleEngine.inverted(CIImage(cgImage: posterImage))
+    poster.image = CIContext().createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
+  }
+}

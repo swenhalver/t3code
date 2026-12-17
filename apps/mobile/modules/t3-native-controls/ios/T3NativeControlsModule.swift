@@ -17,11 +17,11 @@ public final class T3NativeControlsModule: Module {
   private var finishedFilePreview: String?
 
   public func definition() -> ModuleDefinition {
-    Events("videoPlaybackChange", "shuttleCarrier")
+    Events("videoPlaybackChange", "shuttleEngine")
     OnCreate {
       DispatchQueue.main.async { [weak self] in
         MainActor.assumeIsolated {
-          T3ShuttleCarrier.shared.emit = { body in self?.sendEvent("shuttleCarrier", body) }
+          T3ShuttleEngine.shared.emit = { body in self?.sendEvent("shuttleEngine", body) }
         }
       }
     }
@@ -66,30 +66,31 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
-    // The Shuttle player's sound off screen (see T3ShuttleCarrier).
-    AsyncFunction("shuttleCarrierStandby") { (id: String, info: [String: Any]?) in
-      MainActor.assumeIsolated { T3ShuttleCarrier.shared.setStandby(id: id, info: info) }
+    // The Shuttle player's one native player (see T3ShuttleEngine).
+    AsyncFunction("shuttleLoad") { (key: String, info: [String: Any]) in
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.load(key: key, info: info) }
     }.runOnQueue(.main)
 
-    AsyncFunction("shuttleCarrierCarry") { (id: String, info: [String: Any]?) -> Bool in
-      MainActor.assumeIsolated { T3ShuttleCarrier.shared.carry(id: id, info: info) }
+    AsyncFunction("shuttleCommand") { (key: String, name: String, value: Double) in
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.command(key: key, name: name, value: value) }
     }.runOnQueue(.main)
 
-    AsyncFunction("shuttleCarrierAdopt") { (id: String, newId: String) -> [String: Any]? in
-      MainActor.assumeIsolated { T3ShuttleCarrier.shared.adopt(id: id, newId: newId) }
+    AsyncFunction("shuttleSetSkip") { (seconds: Double) in
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.setSkip(seconds) }
     }.runOnQueue(.main)
 
-    AsyncFunction("shuttleCarrierCommand") { (id: String, name: String, value: Double) in
-      MainActor.assumeIsolated { T3ShuttleCarrier.shared.command(id: id, name: name, value: value) }
+    AsyncFunction("shuttleState") { () -> [String: Any]? in
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.snapshot() }
     }.runOnQueue(.main)
 
-    AsyncFunction("shuttleCarrierState") { (id: String) -> [String: Any]? in
-      MainActor.assumeIsolated { T3ShuttleCarrier.shared.state(id: id) }
-    }.runOnQueue(.main)
-
-    AsyncFunction("shuttleCarrierStop") { (id: String, fade: Bool) in
-      MainActor.assumeIsolated { T3ShuttleCarrier.shared.stop(id: id, fade: fade) }
-    }.runOnQueue(.main)
+    View(T3ShuttleVideoView.self) {
+      ViewName("ShuttleVideo")
+      Events("onMetadata")
+      Prop("playerKey") { (view: T3ShuttleVideoView, value: String) in view.playerKey = value }
+      Prop("posterTime") { (view: T3ShuttleVideoView, value: Double) in view.posterTime = value }
+      Prop("source") { (view: T3ShuttleVideoView, value: String) in view.source = value }
+      Prop("inverted") { (view: T3ShuttleVideoView, value: Bool) in view.inverted = value }
+    }
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 

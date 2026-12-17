@@ -1,28 +1,27 @@
 import { NavigationContext } from "@react-navigation/native";
+import { requireNativeView } from "expo";
 import { T, useGT } from "gt-react-native";
 import {
   type ReactNode,
-  type RefObject,
   useContext,
   useEffect,
   useEffectEvent,
-  useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import {
   Animated,
-  AppState,
   Modal,
+  PanResponder,
   Pressable,
   useWindowDimensions,
   View,
   type StyleProp,
+  type ViewProps,
   type ViewStyle,
 } from "react-native";
-import * as Device from "expo-device";
-import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import {
   type EdgeInsets,
   SafeAreaProvider,
@@ -32,85 +31,52 @@ import {
 import { MediaPreviewHeader } from "../../components/MediaPreviewHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
-import {
-  acquireAudioSession,
-  activateAudioSession,
-  isAudioSessionOwner,
-  releaseAudioSession,
-} from "../../lib/audioSession";
-import { isDarkThemeColor } from "../../lib/mobileTheme";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import {
-  fullscreenVideoClosed,
-  fullscreenVideoOpened,
-  useFullscreenVideoOpen,
-  useMediaAudioSessionHold,
-} from "../../lib/videoAudioSession";
+import { mediaPlaybackUrl } from "../../lib/mediaProxy";
+import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
 import {
   canRotateFullscreenVideo,
   videoFullscreenOrientation,
 } from "../../lib/videoFullscreenOrientation";
 import { useMediaActions } from "../../state/mediaActions";
-import { mediaPlaybackUrl } from "../../lib/mediaProxy";
-import { readShuttleDark, saveShuttleDark, useShuttleDark } from "./shuttleDark";
-import { shuttlePlaybackChanged, shuttlePositionSession } from "./shuttlePositionSession";
+import { adoptNowPlaying, handOffNowPlaying } from "./nowPlaying";
+import { formatSpeed, ShuttleCenterRow, ShuttleDeck, shuttleClock } from "./ShuttleDeck";
+import { saveShuttleDark, useShuttleDark } from "./shuttleDark";
 import {
-  parseShuttleMessage,
+  command,
+  shuttleEngineState,
+  shuttleEngineSupported,
+  shuttleLoad,
+  shuttleSetSkip,
+  useShuttleEngine,
+} from "./shuttleEngine";
+import {
   SHUTTLE_DEFAULT_DECK,
-  SHUTTLE_PLAYER_ORIGIN,
   shuttleDarkScope,
-  shuttleIntrinsicSize,
-  shuttlePlayerPage,
-  type ShuttleFilmState,
   type ShuttlePlayerKind,
-  type ShuttleTheme,
 } from "./shuttlePlayerHost";
+import { savedShuttlePosition, shuttleMediaIdentity } from "./shuttlePositions";
+import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
 import { ShuttleThreadScopeContext, ThreadMediaMessageContext } from "./shuttleThreadScope";
-import {
-  adoptNowPlaying,
-  handOffNowPlaying,
-  peekNowPlaying,
-  peekNowPlayingItem,
-} from "./nowPlaying";
-import {
-  shuttleCarrierAdopt,
-  shuttleCarrierCarry,
-  shuttleCarrierStandby,
-  shuttleCarrierState,
-  shuttleCarrierStop,
-  shuttleCarrierSupported,
-  subscribeShuttleCarrier,
-  takeForgottenShuttlePosition,
-  type ShuttleCarrierEvent,
-} from "./shuttleCarrier";
 
-// The app's theme tokens under the names the player's CSS reads (T3's web theme variables).
-const THEME_TOKENS = [
-  ["--card", "--color-card"],
-  ["--background", "--color-screen"],
-  ["--foreground", "--color-foreground"],
-  ["--muted-foreground", "--color-foreground-muted"],
-  ["--border", "--color-border"],
-  ["--popover", "--color-card"],
-  ["--popover-foreground", "--color-foreground"],
-  ["--primary", "--color-primary"],
-  ["--primary-foreground", "--color-primary-foreground"],
-  ["--app-theme-accent", "--color-primary"],
-  ["--app-theme-accent-foreground", "--color-primary-foreground"],
-  ["--ring", "--color-focus"],
-] as const;
-
-function useShuttleTheme(): ShuttleTheme {
-  const colors = useUniwindTheme();
-  const vars: Record<string, string> = {};
-  for (const [name, source] of THEME_TOKENS) {
-    const value = colors[source];
-    if (typeof value === "string" && value) vars[name] = value;
-  }
-  const card = vars["--card"];
-  return { scheme: card !== undefined && isDarkThemeColor(card) ? "dark" : "light", vars };
+interface ShuttleVideoProps extends ViewProps {
+  readonly playerKey: string;
+  readonly source: string;
+  readonly posterTime: number;
+  readonly inverted: boolean;
+  readonly onMetadata?: (event: {
+    readonly nativeEvent: {
+      readonly width: number;
+      readonly height: number;
+      readonly duration: number;
+    };
+  }) => void;
 }
+
+/** The engine's picture for `playerKey` while it plays it, else a still of the file (T3ShuttleVideoView). */
+const ShuttleVideo = shuttleEngineSupported
+  ? requireNativeView<ShuttleVideoProps>("T3NativeControls", "ShuttleVideo")
+  : null;
 
 export interface ShuttlePlayerProps {
   /** An http(s) or local file URL the player can stream (see isShuttlePlayableUri). */
@@ -129,97 +95,20 @@ export interface ShuttlePlayerProps {
   readonly style?: StyleProp<ViewStyle>;
   /** Pauses while true (sharing, the row scrolled away, …). */
   readonly paused?: boolean;
-  /** The full-screen player itself: not paused when a full-screen video opens; its button leaves full screen. */
+  /** The full-screen player itself: its button leaves full screen. */
   readonly fullscreen?: boolean;
-  /** Full screen: where the inline player was. */
-  readonly start?: ShuttleFilmState | null;
   /** Save and share in the full-screen title bar. */
   readonly actionsSource?: MediaActionsSource;
-  /** Identifies the file across re-signed URLs, so its cached bytes are reused (defaults to the URL sans query). */
+  /** Identifies the file across re-signed URLs: the native player's key (defaults to the URL sans query). */
   readonly cacheKey?: string;
   /** A fresh URL for Retry (a signed URL may have expired). */
   readonly resolveUri?: () => Promise<string | null>;
   readonly onPlaybackStart?: () => void;
   readonly onPlayingChange?: (playing: boolean) => void;
-  /** Full screen: its Exit button or a swipe down, with where the film is. */
-  readonly onExitFullscreen?: (state: ShuttleFilmState) => void;
-  /** Where the film is (and its length once known), at most once a second. */
-  readonly onState?: (state: ShuttleFilmState & { readonly d: number | null }) => void;
-  /** The page's play, pause and forget-position calls, while the player is mounted. */
-  readonly connect?: (send: ((method: "play" | "pause" | "forget") => void) | null) => void;
-  /** Full screen: the deck showed or hid. */
+  /** Full screen: its Exit button or a swipe down. */
+  readonly onExitFullscreen?: () => void;
+  /** Full screen: the controls showed or hid. */
   readonly onControlsChange?: (visible: boolean) => void;
-}
-
-/**
- * The T3 Shuttle Player (design F, the desktop's video player) in a WebView: the same player code and CSS as the
- * desktop, built for the phone by the player's own repository and vendored by scripts/sync-shuttle-player.mts. The
- * WebView streams the file from T3's server (direct or through T3 Connect) with range requests, so large videos
- * seek without being copied into the app. The app owns the iOS audio session and pauses the player when it must.
- */
-export function ShuttlePlayer(props: ShuttlePlayerProps) {
-  const [attempt, setAttempt] = useState(0);
-  const [uri, setUri] = useState(props.uri);
-  // A newer URL for the same file replaces the one a retry minted.
-  const [propUri, setPropUri] = useState(props.uri);
-  if (propUri !== props.uri) {
-    setPropUri(props.uri);
-    setUri(props.uri);
-  }
-  const [failed, setFailed] = useState(false);
-  const gt = useGT();
-  const retry = async () => {
-    const next = props.resolveUri ? await props.resolveUri().catch(() => null) : uri;
-    if (next !== null) setUri(next);
-    setFailed(false);
-    setAttempt((value) => value + 1);
-  };
-  return (
-    <View style={[props.layout === "fill" ? { flex: 1 } : { width: "100%" }, props.style]}>
-      <ShuttleWebPlayer
-        key={attempt}
-        {...props}
-        uri={uri}
-        autoPlay={props.autoPlay === true || attempt > 0}
-        onFailure={() => setFailed(true)}
-      />
-      {failed ? (
-        <View className="absolute inset-0 items-center justify-center gap-1 rounded-[10px] bg-card px-4">
-          <AppText className="text-center text-sm text-foreground-muted">
-            {props.kind === "audio" ? <T>Audio unavailable</T> : <T>Video unavailable</T>}
-          </AppText>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={props.kind === "audio" ? gt`Retry audio` : gt`Retry video`}
-            onPress={() => void retry()}
-            className="min-h-11 justify-center px-4"
-          >
-            <AppText className="text-sm font-t3-medium text-foreground">
-              <T>Retry</T>
-            </AppText>
-          </Pressable>
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-type PageMethod =
-  | "pause"
-  | "play"
-  | "forget"
-  | "setSource"
-  | "setTheme"
-  | "setDark"
-  | "resume"
-  | "appState"
-  | "carrierWarm"
-  | "carrierFailed"
-  | "carrierReturn";
-
-function callPage(webview: RefObject<WebView<object> | null>, method: PageMethod, arg?: unknown) {
-  const call = `window.__t3ShuttleMobile && window.__t3ShuttleMobile.${method}(${arg === undefined ? "" : JSON.stringify(arg)});`;
-  webview.current?.injectJavaScript(`try { ${call} } catch (e) {} true;`);
 }
 
 /** Signed URLs differ per mint; the file is the URL without its query and fragment. */
@@ -227,20 +116,11 @@ function shuttleCacheKey(uri: string) {
   return uri.replace(/[?#].*$/, "");
 }
 
-/** The cache's URL for `uri`, keeping a fragment such as #t= (the cache fetches without it). */
-function shuttlePlaybackUrl(key: string, uri: string) {
-  const hash = uri.indexOf("#");
-  const base = hash < 0 ? uri : uri.slice(0, hash);
-  const proxied = mediaPlaybackUrl(key, base);
-  return proxied === base ? uri : proxied + (hash < 0 ? "" : uri.slice(hash));
+/** A start time in the URL (#t=12), as the web player honoured it. */
+function fragmentStart(uri: string) {
+  const match = /#t=(\d+(?:\.\d+)?)/.exec(uri);
+  return match?.[1] ? Number(match[1]) : 0;
 }
-
-// Dev builds on a Simulator play silently: its sound comes out of the developer's Mac. The page's own mute button
-// cannot undo it. Never in a build for a real device.
-const SIMULATOR_SILENCE =
-  __DEV__ && !Device.isDevice
-    ? `(function(){var hush=function(e){var v=e.target;if(v instanceof HTMLMediaElement&&!v.muted)v.muted=true;};["loadstart","play","playing","volumechange"].forEach(function(t){document.addEventListener(t,hush,true);});})();true;`
-    : undefined;
 
 /** Whether the screen holding the player is the one on show; always true outside a navigator (the app's root). */
 function useScreenFocused() {
@@ -259,298 +139,112 @@ function useScreenFocused() {
   );
 }
 
-function releaseToken(token: RefObject<ReturnType<typeof acquireAudioSession> | null>) {
-  const current = token.current;
-  token.current = null;
-  if (current) void releaseAudioSession(current).catch(() => {});
-}
+const DOUBLE_TAP_MS = 350;
+const IDLE_MS = 2500;
 
-function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () => void }) {
+/**
+ * The T3 Shuttle Player on the phone: the app's one native player (shuttleEngine, an AVPlayer) with the Shuttle deck
+ * drawn natively. Every Shuttle player shows the same playback while it plays its file, so leaving the screen or the
+ * app, opening full screen or going back to the thread never reloads it or pauses the sound. Files stream through the
+ * app's loopback cache (T3MediaProxy) with range requests, so large videos seek without being copied into the app.
+ */
+export function ShuttlePlayer(props: ShuttlePlayerProps) {
+  const gt = useGT();
   const scope = useContext(ShuttleThreadScopeContext);
-  const theme = useShuttleTheme();
-  const webview = useRef<WebView<object>>(null);
-  const growable = props.layout === "intrinsic";
-  const darkScope = shuttleDarkScope(scope);
-  const cacheKey = props.cacheKey ?? shuttleCacheKey(props.uri);
-  const playbackUrl = (uri: string) => shuttlePlaybackUrl(cacheKey, uri);
-  // Built once per player: a new page would reload the WebView. Later changes go through injectJavaScript.
-  const threadId = scope?.threadId ?? null;
-  const [page] = useState(() => {
-    const dark = readShuttleDark(darkScope.key);
-    // Its sound played on after the thread was left: the picture carries on from there.
-    const adopted = props.fullscreen === true ? null : peekNowPlaying(cacheKey, threadId);
-    // The app's native carrier plays it: the page takes the sound back from it once loaded (no autoplay).
-    const carried =
-      adopted !== null && peekNowPlayingItem(cacheKey, threadId)?.carrierId !== undefined;
-    const start = adopted ?? props.start;
-    const src = playbackUrl(props.uri);
-    return shuttlePlayerPage({
-      src,
-      ...(src === props.uri ? {} : { identitySrc: props.uri }),
-      kind: props.kind,
-      title: props.title,
-      environmentId: props.environmentId ?? scope?.environmentId ?? null,
-      darkScope,
-      ...(dark === null ? {} : { dark }),
-      autoplay: adopted ? adopted.playing && !carried : props.autoPlay === true,
-      ...(takeForgottenShuttlePosition(cacheKey) ? { forget: true } : {}),
-      growable,
-      theme,
-      positionSession: shuttlePositionSession(),
-      ...(props.fullscreen === true
-        ? { fullscreen: true, rotatable: canRotateFullscreenVideo }
-        : {}),
-      ...(start ? { start: { t: start.t, rate: start.rate } } : {}),
-      ...(shuttleCarrierSupported && props.kind === "video" ? { nativeCarrier: true } : {}),
-    });
-  });
-  const mobileCall = (method: PageMethod, arg?: unknown) => callPage(webview, method, arg);
-
-  // A newly minted URL for the same file, and theme changes, go to the running page (applied when paused).
-  const sentUri = useRef(props.uri);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands a renewed file URL to the media cache, or to the running WebView page when it streams directly
-  useEffect(() => {
-    if (sentUri.current === props.uri) return;
-    sentUri.current = props.uri;
-    // Through the cache the page's URL stays the same; only the cache's upstream changes.
-    if (playbackUrl(props.uri) === props.uri) callPage(webview, "setSource", props.uri);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the cache key is fixed for this player
-  }, [props.uri]);
-  const themeKey = JSON.stringify(theme);
-  const sentTheme = useRef(themeKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restyles the running WebView page when the app theme changes
-  useEffect(() => {
-    if (sentTheme.current === themeKey) return;
-    sentTheme.current = themeKey;
-    callPage(webview, "setTheme", JSON.parse(themeKey));
-  }, [themeKey]);
-
-  // Another player in this project (or thread) changed Dark mode: this one follows.
-  const savedDark = useShuttleDark(darkScope.key);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands another player's Dark mode change to the running WebView page
-  useEffect(() => {
-    if (savedDark !== null) callPage(webview, "setDark", savedDark);
-  }, [savedDark]);
-
-  // Inline: Full screen opens the full-screen player where the film is; leaving it carries on here from there.
-  const [fullscreenFrom, setFullscreenFrom] = useState<ShuttleFilmState | null>(null);
-  const exitFullscreen = (state: ShuttleFilmState) => {
-    setFullscreenFrom(null);
-    callPage(webview, "resume", state);
-  };
-
-  const [metrics, setMetrics] = useState<{ aspect: number | null; deck: number; extra: number }>({
-    aspect: null,
-    deck: SHUTTLE_DEFAULT_DECK[props.kind],
-    extra: 0,
-  });
-  const [width, setWidth] = useState<number | null>(null);
-  const [playing, setPlaying] = useState(false);
-  useMediaAudioSessionHold(playing);
-
-  // The iOS audio session is owned while playing, like the app's other players; losing it pauses the page.
-  const token = useRef<ReturnType<typeof acquireAudioSession> | null>(null);
-  const release = () => releaseToken(token);
-  const reportedPlaying = useRef(false);
-  // The app's native carrier has (or is taking) the film's sound off screen; it owns the playing state meanwhile.
-  const carrierId = useId();
-  // Where the film was last seen playing (the page's report, or the carrier's off screen).
-  const lastState = useRef<{ state: ShuttleFilmState; at: number } | null>(null);
-  // engaged: the carrier has (or is taking) the sound for this page; handing: given to the now-playing bar.
-  const carrier = useRef({ engaged: false, away: false, handing: false });
-  const idle = { engaged: false, away: false, handing: false };
-  // The page's last duration and skip length, for a carrier started without a standby.
-  const filmExtras = useRef({ duration: 0, skip: 10 });
-  const pageReady = useRef(false);
-  const returnOnReady = useRef(false);
-  const reportPlaying = (now: boolean) => {
-    if (reportedPlaying.current !== now) {
-      reportedPlaying.current = now;
-      shuttlePlaybackChanged(now);
-    }
-    setPlaying(now);
-    props.onPlayingChange?.(now);
-  };
-  const onPlayback = useEffectEvent((now: boolean) => {
-    // Off screen the carrier plays on the session this player holds (its own events report playing): never released
-    // under it.
-    if (carrier.current.engaged && AppState.currentState === "background") return;
-    if (reportedPlaying.current !== now) {
-      reportedPlaying.current = now;
-      shuttlePlaybackChanged(now);
-    }
-    setPlaying(now);
-    props.onPlayingChange?.(now);
-    if (!now) {
-      release();
-      return;
-    }
-    if (token.current && isAudioSessionOwner(token.current)) return;
-    props.onPlaybackStart?.();
-    const next = acquireAudioSession("playback", () => {
-      token.current = null;
-      // Given to the now-playing bar: the page pauses once the carrier is heard.
-      if (!carrier.current.handing) mobileCall("pause");
-    });
-    if (!isAudioSessionOwner(next)) {
-      mobileCall("pause");
-      return;
-    }
-    token.current = next;
-    // A background .playback session (the app declares the audio background mode). Mixable: WebKit plays under its
-    // own non-mixable session in another process, and a non-mixable app session interrupts it, which on a device
-    // paused the film about once a second.
-    void activateAudioSession(next, { backgroundPlayback: true, mixWithOthers: true }).catch(
-      () => {},
-    );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared audio session and the playing count when the player goes away
-  useEffect(
-    () => () => {
-      releaseToken(token);
-      if (reportedPlaying.current) shuttlePlaybackChanged(false);
-    },
-    [],
-  );
-
-  // iOS pauses a WebView <video> with sound when the app leaves the screen. The app's own AVPlayer carries the sound
-  // meanwhile without a gap either way (shuttleCarrier); the page's <audio> carrier is the fallback.
-  const takeBack = useEffectEvent(async () => {
-    if (!pageReady.current) {
-      returnOnReady.current = true;
-      return;
-    }
-    const state = await shuttleCarrierState(carrierId);
-    if (state === null) {
-      carrier.current = idle;
-      return;
-    }
-    mobileCall("carrierReturn", state);
-  });
-  // Back in the thread from the now-playing bar: this player adopts the carrier, holds the session from now, and its
-  // page takes the sound back from it once loaded.
-  const adopt = useEffectEvent(async (fromId: string) => {
-    const state = await shuttleCarrierAdopt(fromId, carrierId);
-    if (state === null) return;
-    carrier.current = { engaged: true, away: true, handing: false };
-    if (state.playing) onPlayback(true);
-    void takeBack();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the app's foreground/background state to the running WebView page
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      callPage(webview, "appState", state);
-      if (state === "active" && carrier.current.engaged) void takeBack();
-    });
-    return () => subscription.remove();
-  }, []);
-  const awayCheck = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onCarrier = useEffectEvent((event: ShuttleCarrierEvent) => {
-    if (event.id !== carrierId) return;
-    switch (event.type) {
-      case "audible":
-        if (carrier.current.handing) callPage(webview, "pause");
-        return;
-      case "warm":
-        if (carrier.current.handing) return;
-        carrier.current = { engaged: true, away: false, handing: false };
-        mobileCall("carrierWarm");
-        return;
-      case "live":
-        if (carrier.current.handing) return;
-        carrier.current.engaged = true;
-        // WebKit pauses the film as the app leaves; should it play on (and the page never say so), two sounds would.
-        if (awayCheck.current) clearTimeout(awayCheck.current);
-        awayCheck.current = setTimeout(() => {
-          if (carrier.current.away || AppState.currentState === "active") return;
-          shuttleCarrierStop(carrierId, false);
-          carrier.current = idle;
-        }, 2500);
-        return;
-      case "failed":
-        if (carrier.current.handing) return;
-        carrier.current = idle;
-        mobileCall("carrierFailed");
-        return;
-      case "replaced":
-        return;
-      case "state":
-        if (carrier.current.handing || !carrier.current.engaged) return;
-        lastState.current = {
-          state: { t: event.t, rate: event.rate, playing: event.playing },
-          at: Date.now(),
-        };
-        reportPlaying(event.playing);
-        return;
-      case "returning":
-        return;
-    }
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the app's native carrier while the player is mounted
-  useEffect(() => {
-    if (!shuttleCarrierSupported) return;
-    const unsubscribe = subscribeShuttleCarrier(onCarrier);
-    return () => {
-      unsubscribe();
-      if (awayCheck.current) clearTimeout(awayCheck.current);
-    };
-  }, []);
-  const standBy = (state: Extract<ReturnType<typeof parseShuttleMessage>, { type: "state" }>) => {
-    if (!shuttleCarrierSupported || props.kind !== "video") return;
-    // The film's own pause as the app leaves is not a reason to stand down; the carrier has it by then.
-    if (AppState.currentState === "background") return;
-    if (!state.carry || !state.playing) {
-      shuttleCarrierStandby(carrierId, null);
-      return;
-    }
-    shuttleCarrierStandby(carrierId, {
-      url: playbackUrl(props.uri).replace(/#.*$/, ""),
-      title: props.title,
-      t: state.t,
-      rate: state.rate,
-      at: state.at,
-      duration: state.d ?? 0,
-      skip: state.skip,
-    });
-  };
-
-  // The page keeps its position when the screen or the caller pauses it. Leaving the app does not pause it.
-  const focused = useScreenFocused();
-  const fullscreenOpen = useFullscreenVideoOpen();
-  const mustPause =
-    props.paused === true || !focused || (fullscreenOpen && props.fullscreen !== true);
-
-  // Leaving the thread while it plays hands the sound to the app's now-playing player; coming back takes it back.
   const messageId = useContext(ThreadMediaMessageContext);
-  // With the native carrier the page plays on until the carrier, already in step, is heard: no gap.
-  const handOff = useEffectEvent((): boolean => {
-    if (props.fullscreen === true || scope === null || threadId === null) return false;
-    if (!reportedPlaying.current) return false;
-    const seen = lastState.current;
-    const rate = seen?.state.rate ?? 1;
-    const at = Date.now();
-    const t = seen ? seen.state.t + ((at - seen.at) / 1000) * rate : 0;
-    const native = shuttleCarrierSupported && !carrier.current.engaged;
-    if (native) {
-      carrier.current = { engaged: false, away: false, handing: true };
-      const film = {
-        url: playbackUrl(props.uri).replace(/#.*$/, ""),
-        title: props.title,
-        t,
-        rate,
-        at,
-        ...filmExtras.current,
-      };
-      void shuttleCarrierCarry(carrierId, film).then((audible) => {
-        if (audible) callPage(webview, "pause");
-      });
-      // Never two sounds for long, whatever the carrier does.
-      setTimeout(() => {
-        if (carrier.current.handing) callPage(webview, "pause");
-      }, 1500);
+  const threadId = scope?.threadId ?? null;
+  const key = props.cacheKey ?? shuttleCacheKey(props.uri);
+  const live = useShuttleEngine(key);
+  const skip = useShuttleSkip();
+  const darkScope = shuttleDarkScope(scope);
+  const dark = useShuttleDark(darkScope.key) === true;
+  const video = props.kind === "video";
+
+  // A retry may mint a newer URL for the same file; a newer prop replaces it again.
+  const [uri, setUri] = useState(props.uri);
+  const [propUri, setPropUri] = useState(props.uri);
+  if (propUri !== props.uri) {
+    setPropUri(props.uri);
+    setUri(props.uri);
+  }
+  // Through the cache the URL stays the same per file; asking again only updates the cache's upstream.
+  const playbackUrl = useMemo(() => {
+    const base = uri.replace(/#.*$/, "");
+    return mediaPlaybackUrl(key, base);
+  }, [key, uri]);
+  const identity = useMemo(() => shuttleMediaIdentity(props.uri), [props.uri]);
+  const [meta, setMeta] = useState<{ aspect: number | null; d: number }>({ aspect: null, d: 0 });
+  const [retrying, setRetrying] = useState(false);
+  const failed = live?.error === true && !retrying;
+
+  const load = (play: boolean, at?: number) => {
+    if (play) props.onPlaybackStart?.();
+    shuttleLoad(key, {
+      url: playbackUrl,
+      title: props.title,
+      kind: props.kind,
+      t: at ?? savedShuttlePosition(identity, meta.d || undefined) ?? fragmentStart(props.uri),
+      play,
+      dark: video && dark,
+      skip,
+      identity,
+    });
+  };
+  const playPause = () => {
+    if (live === null) load(true);
+    else if (live.playing) command(key, "pause");
+    else {
+      props.onPlaybackStart?.();
+      command(key, "play");
     }
+  };
+  const retry = async () => {
+    setRetrying(true);
+    const next = props.resolveUri ? await props.resolveUri().catch(() => null) : uri;
+    if (next !== null && next !== uri) setUri(next);
+    if (next !== null) mediaPlaybackUrl(key, next.replace(/#.*$/, ""));
+    load(true);
+    setRetrying(false);
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts playback once for an autoplaying player, unless its file already plays
+  useEffect(() => {
+    if (props.autoPlay === true && shuttleEngineState()?.key !== key) load(true);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per player
+  }, []);
+  const pauseWhen = props.paused === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses the native player when the caller asks (sharing, the row scrolled away)
+  useEffect(() => {
+    if (pauseWhen && shuttleEngineState()?.key === key && shuttleEngineState()?.playing)
+      command(key, "pause");
+  }, [pauseWhen, key]);
+  const liveDark = live === null ? null : live.dark;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the native player's picture inverted with this project's Dark mode
+  useEffect(() => {
+    if (video && liveDark !== null && liveDark !== dark) command(key, "dark", dark ? 1 : 0);
+  }, [video, liveDark, dark, key]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- gives the lock screen's skip buttons the Skip setting
+  useEffect(() => {
+    shuttleSetSkip(skip);
+  }, [skip]);
+  const playing = live?.playing === true;
+  const reported = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the owner when this file starts or stops playing
+  useEffect(() => {
+    if (reported.current === playing) return;
+    reported.current = playing;
+    props.onPlayingChange?.(playing);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reports changes only
+  }, [playing]);
+
+  // Leaving the thread while its file plays: the bar shows it on other screens while it plays on. Coming back, the
+  // player here shows it again and the bar goes.
+  const handOff = useEffectEvent(() => {
+    if (props.fullscreen === true || scope === null || threadId === null) return;
+    const state = shuttleEngineState();
+    if (state?.key !== key || !state.playing) return;
     handOffNowPlaying({
-      key: cacheKey,
+      key,
       uri: props.uri,
       kind: props.kind,
       title: props.title,
@@ -559,187 +253,395 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
       threadTitle: scope.threadTitle ?? null,
       projectTitle: scope.projectTitle ?? null,
       messageId,
-      resolveUri: props.resolveUri,
-      start: { t, rate, playing: true },
-      ...(native ? { carrierId } : {}),
     });
-    return native;
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses the WebView player when the screen, caller or a full-screen video takes over, handing its sound on when the screen was left
+  const focused = useScreenFocused();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows the now-playing bar for this file when its screen is left, and hides it when the screen is back
   useEffect(() => {
-    if (!focused && handOff()) return;
-    if (mustPause) callPage(webview, "pause");
-  }, [mustPause, focused]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- takes the media back from the now-playing player when its thread is on screen again
-  useEffect(() => {
-    if (!focused || props.fullscreen === true) return;
-    if (takeForgottenShuttlePosition(cacheKey)) callPage(webview, "forget");
-    const state = adoptNowPlaying(cacheKey, threadId);
-    if (state === null) return;
-    if (state.carrierId === undefined) callPage(webview, "resume", state);
-    else void adopt(state.carrierId);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the cache key and thread are fixed for this player
-  }, [focused]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a thread replaced on screen (iPad's split view) unmounts its players without a blur; a carrier not handed on stops with it
-  useEffect(
-    () => () => {
-      handOff();
-      if (carrier.current.handing) return;
-      shuttleCarrierStandby(carrierId, null);
-      shuttleCarrierStop(carrierId, false);
-    },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the carrier id is fixed for this player
-    [],
-  );
-  const { connect } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- exposes this page's play, pause and forget calls to its owner
-  useEffect(() => {
-    if (!connect) return;
-    connect((method) => callPage(webview, method));
-    return () => connect(null);
-  }, [connect]);
+    if (props.fullscreen === true) return;
+    if (!focused) handOff();
+    else adoptNowPlaying(key, threadId);
+  }, [focused, key, threadId, props.fullscreen]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a player unmounted while its file plays (iPad's split view, a row recycled) leaves it to the now-playing bar
+  useEffect(() => () => handOff(), []);
 
-  const onMessage = (event: WebViewMessageEvent) => {
-    const message = parseShuttleMessage(event.nativeEvent.data);
-    if (message === null) return;
-    switch (message.type) {
-      case "layout":
-        setMetrics({ aspect: message.aspect, deck: message.deck, extra: message.extra });
-        return;
-      case "playback":
-        onPlayback(message.playing);
-        return;
-      case "ready":
-        if (!message.ok) props.onFailure();
-        else if (mustPause) mobileCall("pause");
-        pageReady.current = message.ok;
-        if (message.ok && returnOnReady.current) {
-          returnOnReady.current = false;
-          void takeBack();
-        }
-        return;
-      case "error":
-        onPlayback(false);
-        props.onFailure();
-        return;
-      case "dark":
-        saveShuttleDark(darkScope.key, message.on);
-        return;
-      case "fullscreen": {
-        const { type: _type, ...state } = message;
-        if (props.fullscreen === true) props.onExitFullscreen?.(state);
-        else setFullscreenFrom(state);
-        return;
-      }
-      case "state": {
-        const { type: _type, at: _at, carry: _carry, skip: _skip, ...state } = message;
-        if (!carrier.current.engaged) {
-          lastState.current = {
-            state: { t: state.t, rate: state.rate, playing: state.playing },
-            at: Date.now(),
-          };
-        }
-        filmExtras.current = { duration: state.d ?? 0, skip: message.skip };
-        props.onState?.(state);
-        standBy(message);
-        return;
-      }
-      case "away":
-        carrier.current.away = true;
-        return;
-      case "carrierDone":
-        shuttleCarrierStop(carrierId, true);
-        carrier.current = idle;
-        return;
-      case "rotate":
-        videoFullscreenOrientation("rotate");
-        return;
-      case "controls":
-        props.onControlsChange?.(message.visible);
-        return;
-    }
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const fullscreen = props.fullscreen === true;
+  const screen = useWindowDimensions();
+  const floating = fullscreen && screen.width > screen.height;
+
+  // Controls: the centre row (and in full screen the deck) hide while playing, 2.5 s after the last touch.
+  const [shown, setShown] = useState(true);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controlsUp = shown || !playing || panelOpen;
+  const arm = useEffectEvent(() => {
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = null;
+    const state = shuttleEngineState();
+    if (!state?.playing || state.key !== key || panelOpen) return;
+    idleTimer.current = setTimeout(() => setShown(false), IDLE_MS);
+  });
+  const wake = () => {
+    setShown(true);
+    arm();
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the controls' idle timer while the film plays
+  useEffect(() => {
+    if (playing && !panelOpen) arm();
+    return () => {
+      if (idleTimer.current) clearTimeout(idleTimer.current);
+    };
+  }, [playing, panelOpen]);
+  const { onControlsChange } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades the full-screen title bar with the controls
+  useEffect(() => {
+    if (fullscreen) onControlsChange?.(controlsUp);
+  }, [fullscreen, controlsUp, onControlsChange]);
+
+  // A short note over the picture: a jump, a speed, Loop on or off.
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const note = (text: string) => {
+    setNotice(text);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), 1200);
+  };
+  const skipRun = useRef<{ at: number; sum: number } | null>(null);
+  const skipBy = (direction: -1 | 1) => {
+    if (live === null) return;
+    const now = Date.now();
+    const run = skipRun.current;
+    const sum = run && now - run.at < 1200 ? run.sum + direction * skip : direction * skip;
+    skipRun.current = { at: now, sum };
+    command(key, "skip", direction * skip);
+    const target = Math.min(Math.max(0, live.t + direction * skip), live.d || Infinity);
+    note(`${sum < 0 ? "−" : "+"}${Math.abs(sum)} s  ·  ${shuttleClock(target)}`);
+  };
+  const setRate = (rate: number) => {
+    if (live === null) return;
+    command(key, "rate", rate);
+    note(formatSpeed(rate));
   };
 
-  const size =
-    props.layout === "intrinsic" && width !== null
-      ? shuttleIntrinsicSize({
-          kind: props.kind,
-          availableWidth: width,
-          aspect: metrics.aspect,
-          deck: metrics.deck,
-          extra: metrics.extra,
-          maxPictureHeight: props.maxPictureHeight ?? 480,
-        })
-      : null;
+  // Taps on the picture: play/pause; a second tap within 350 ms on the same outer side jumps the Skip length that way
+  // (taking back the first tap's play/pause). While the controls are hidden a tap only brings them back. In full
+  // screen a swipe down leaves it.
+  const [drag] = useState(() => new Animated.Value(0));
+  const lastTap = useRef<{ at: number; side: number } | null>(null);
+  const pictureWidth = useRef(0);
+  const gesture = useRef({ woke: false, swiping: false });
+  const onTap = useEffectEvent((x: number) => {
+    if (gesture.current.woke) return;
+    const fraction = pictureWidth.current > 0 ? x / pictureWidth.current : 0.5;
+    const side = fraction < 0.35 ? -1 : fraction > 0.65 ? 1 : 0;
+    const now = Date.now();
+    const last = lastTap.current;
+    lastTap.current = { at: now, side };
+    if (side !== 0 && last && last.side === side && now - last.at <= DOUBLE_TAP_MS) {
+      lastTap.current = null;
+      playPause();
+      skipBy(side as -1 | 1);
+      return;
+    }
+    playPause();
+  });
+  const onSwipe = useEffectEvent((dy: number, done: boolean) => {
+    if (!done) {
+      drag.setValue(Math.max(0, dy));
+      return;
+    }
+    if (dy > 90) props.onExitFullscreen?.();
+    else Animated.timing(drag, { toValue: 0, duration: 180, useNativeDriver: true }).start();
+  });
+  const onTouch = useEffectEvent(() => {
+    gesture.current = { woke: !controlsUp, swiping: false };
+    wake();
+  });
+  const onMove = useEffectEvent((dx: number, dy: number) => {
+    if (!fullscreen) return;
+    if (!gesture.current.swiping && dy > 12 && dy > Math.abs(dx)) gesture.current.swiping = true;
+    if (gesture.current.swiping) onSwipe(dy, false);
+  });
+  const onRelease = useEffectEvent((x: number, dx: number, dy: number) => {
+    if (gesture.current.swiping) onSwipe(dy, true);
+    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) onTap(x);
+  });
+  const onCancel = useEffectEvent(() => {
+    if (gesture.current.swiping) onSwipe(0, true);
+  });
+  const [picture] = useState(() =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => g.dy > 12 && g.dy > Math.abs(g.dx),
+      onPanResponderGrant: () => onTouch(),
+      onPanResponderMove: (_, g) => onMove(g.dx, g.dy),
+      onPanResponderRelease: (event, g) => onRelease(event.nativeEvent.locationX, g.dx, g.dy),
+      onPanResponderTerminate: () => onCancel(),
+    }),
+  );
 
-  const webView = (
-    <WebView
-      ref={webview}
-      source={{ html: page, baseUrl: SHUTTLE_PLAYER_ORIGIN }}
-      originWhitelist={["*"]}
-      onShouldStartLoadWithRequest={(request) =>
-        request.url === SHUTTLE_PLAYER_ORIGIN || request.url === "about:blank"
+  const t = live?.t ?? 0;
+  const d = live && live.d > 0 ? live.d : meta.d;
+  const aspect = live && live.width > 0 && live.height > 0 ? live.width / live.height : meta.aspect;
+
+  const deck = (
+    <ShuttleDeck
+      kind={props.kind}
+      t={t}
+      d={d}
+      playing={playing}
+      rate={live?.rate ?? 1}
+      muted={live?.muted === true}
+      loop={live?.loop === true}
+      dark={dark}
+      skip={skip}
+      floating={floating}
+      fullscreen={fullscreen}
+      rotatable={canRotateFullscreenVideo}
+      onPlayPause={() => {
+        wake();
+        playPause();
+      }}
+      onSeek={(next) => {
+        wake();
+        if (live === null) load(false, next);
+        else command(key, "seek", next);
+      }}
+      onScrub={() => wake()}
+      onMute={() => {
+        if (live !== null) command(key, "mute", live.muted ? 0 : 1);
+      }}
+      onRate={setRate}
+      onLoop={(on) => {
+        if (live === null) return;
+        command(key, "loop", on ? 1 : 0);
+        note(on ? gt`Loop on` : gt`Loop off`);
+      }}
+      onDark={(on) => saveShuttleDark(darkScope.key, on)}
+      onSkip={(seconds) => {
+        saveShuttleSkip(seconds);
+        note(gt`Skip ${{ seconds }} s`);
+      }}
+      onFullscreen={
+        fullscreen ? props.onExitFullscreen : video ? () => setFullscreenOpen(true) : undefined
       }
-      onMessage={onMessage}
-      injectedJavaScriptBeforeContentLoaded={SIMULATOR_SILENCE}
-      onContentProcessDidTerminate={() => props.onFailure()}
-      javaScriptEnabled
-      domStorageEnabled
-      scrollEnabled={false}
-      bounces={false}
-      overScrollMode="never"
-      showsVerticalScrollIndicator={false}
-      showsHorizontalScrollIndicator={false}
-      automaticallyAdjustContentInsets={false}
-      contentInsetAdjustmentBehavior="never"
-      allowsInlineMediaPlayback
-      mediaPlaybackRequiresUserAction={false}
-      allowsFullscreenVideo={false}
-      allowsPictureInPictureMediaPlayback={false}
-      allowsLinkPreview={false}
-      setSupportMultipleWindows={false}
-      textInteractionEnabled={false}
-      webviewDebuggingEnabled={__DEV__}
-      style={{ flex: 1, backgroundColor: "transparent" }}
-      containerStyle={{ backgroundColor: "transparent" }}
+      onRotate={() => videoFullscreenOrientation("rotate")}
+      onPanelChange={setPanelOpen}
     />
   );
 
-  const fullscreenPlayer =
-    fullscreenFrom !== null ? (
-      <ShuttleFullscreen
-        uri={props.uri}
-        title={props.title}
-        environmentId={props.environmentId ?? null}
-        start={fullscreenFrom}
-        actionsSource={props.actionsSource}
-        cacheKey={cacheKey}
-        resolveUri={props.resolveUri}
-        onExit={(state) => exitFullscreen(state ?? fullscreenFrom)}
+  const surface =
+    ShuttleVideo !== null ? (
+      <ShuttleVideo
+        playerKey={key}
+        source={playbackUrl}
+        posterTime={savedShuttlePosition(identity) ?? fragmentStart(props.uri)}
+        inverted={video && dark}
+        onMetadata={(event) => {
+          const { width, height, duration } = event.nativeEvent;
+          setMeta({ aspect: width > 0 && height > 0 ? width / height : null, d: duration });
+        }}
+        style={video ? { flex: 1 } : { width: 0, height: 0 }}
       />
     ) : null;
 
-  if (props.layout === "fill") {
-    return (
-      <View style={{ flex: 1 }}>
-        {webView}
-        {fullscreenPlayer}
+  const pictureArea = video ? (
+    <View
+      className="overflow-hidden bg-black"
+      style={
+        floating ? { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } : { flex: 1 }
+      }
+      onLayout={(event) => {
+        pictureWidth.current = event.nativeEvent.layout.width;
+      }}
+    >
+      {surface}
+      <View className="absolute inset-0 items-center justify-center" {...picture.panHandlers}>
+        {controlsUp ? (
+          <ShuttleCenterRow
+            playing={playing}
+            buffering={live?.buffering === true && playing}
+            skip={skip}
+            onPlayPause={() => {
+              wake();
+              playPause();
+            }}
+            onSkip={(direction) => {
+              wake();
+              skipBy(direction);
+            }}
+          />
+        ) : null}
+        {notice !== null ? (
+          <View
+            pointerEvents="none"
+            className="absolute self-center rounded-md px-2.5 py-1"
+            style={{ top: "11%", backgroundColor: "rgba(16,18,22,0.8)" }}
+          >
+            <AppText className="font-t3-medium text-sm tabular-nums text-white">{notice}</AppText>
+          </View>
+        ) : null}
       </View>
+    </View>
+  ) : (
+    surface
+  );
+
+  const unavailable = failed ? (
+    <View className="absolute inset-0 items-center justify-center gap-1 rounded-[10px] bg-card px-4">
+      <AppText className="text-center text-sm text-foreground-muted">
+        {video ? <T>Video unavailable</T> : <T>Audio unavailable</T>}
+      </AppText>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={video ? gt`Retry video` : gt`Retry audio`}
+        onPress={() => void retry()}
+        className="min-h-11 justify-center px-4"
+      >
+        <AppText className="text-sm font-t3-medium text-foreground">
+          <T>Retry</T>
+        </AppText>
+      </Pressable>
+    </View>
+  ) : null;
+
+  const fullscreenPlayer = fullscreenOpen ? (
+    <ShuttleFullscreen
+      uri={uri}
+      title={props.title}
+      environmentId={props.environmentId ?? null}
+      actionsSource={props.actionsSource}
+      cacheKey={key}
+      resolveUri={props.resolveUri}
+      autoPlay={false}
+      onExit={() => setFullscreenOpen(false)}
+    />
+  ) : null;
+
+  // Full screen: portrait centres the picture with the deck under it; landscape gives the picture the screen with
+  // the deck floating over its foot.
+  if (props.layout === "fill") {
+    const deckShown = !fullscreen || controlsUp;
+    return (
+      <Animated.View
+        style={[
+          { flex: 1 },
+          props.style,
+          fullscreen ? { transform: [{ translateY: drag }] } : null,
+        ]}
+      >
+        {floating ? (
+          <View style={{ flex: 1 }}>
+            {pictureArea}
+            {deckShown ? (
+              <View
+                className="absolute right-0 bottom-0 left-0 pt-7"
+                style={{
+                  experimental_backgroundImage:
+                    "linear-gradient(to top, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.35) 55%, rgba(0,0,0,0) 100%)",
+                }}
+              >
+                {deck}
+              </View>
+            ) : null}
+          </View>
+        ) : (
+          <FillColumn aspect={video ? aspect : null} deck={deck} deckShown={deckShown}>
+            {pictureArea}
+          </FillColumn>
+        )}
+        {unavailable}
+        {fullscreenPlayer}
+      </Animated.View>
     );
   }
-  // Until the column's width is known the page loads in a box of the usual height, so it does not wait on layout.
-  const box = size ?? {
-    width: "100%" as const,
-    height:
-      props.kind === "audio" ? metrics.deck : Math.round((width ?? 0) / (16 / 9)) + metrics.deck,
-  };
+  return (
+    <IntrinsicColumn
+      style={props.style}
+      kind={props.kind}
+      aspect={aspect}
+      maxPictureHeight={props.maxPictureHeight ?? 480}
+      picture={pictureArea}
+      deck={deck}
+      overlay={
+        <>
+          {unavailable}
+          {fullscreenPlayer}
+        </>
+      }
+    />
+  );
+}
+
+/** A player in a column: the picture at the video's shape (16:9 until known), as wide as the column allows. */
+function IntrinsicColumn(props: {
+  readonly style?: StyleProp<ViewStyle>;
+  readonly kind: ShuttlePlayerKind;
+  readonly aspect: number | null;
+  readonly maxPictureHeight: number;
+  readonly picture: ReactNode;
+  readonly deck: ReactNode;
+  readonly overlay: ReactNode;
+}) {
+  const [width, setWidth] = useState<number | null>(null);
+  const aspect = props.aspect ?? 16 / 9;
+  const available = width ?? 0;
+  const pictureHeight = Math.min(available / aspect, props.maxPictureHeight);
+  const pictureWidth = Math.floor(Math.min(available, pictureHeight * aspect));
   return (
     <View
+      style={[{ width: "100%" }, props.style]}
       onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}
-      style={{ width: "100%" }}
     >
-      <View style={box}>{webView}</View>
-      {fullscreenPlayer}
+      <View
+        className="overflow-hidden rounded-[10px] bg-card"
+        style={{
+          width: props.kind === "audio" || width === null ? "100%" : pictureWidth,
+          minHeight: props.kind === "audio" ? SHUTTLE_DEFAULT_DECK.audio : undefined,
+        }}
+      >
+        {props.kind === "video" ? (
+          <View style={{ height: width === null ? 0 : Math.round(pictureHeight) }}>
+            {props.picture}
+          </View>
+        ) : (
+          props.picture
+        )}
+        {props.deck}
+      </View>
+      {props.overlay}
+    </View>
+  );
+}
+
+/** Full screen, portrait (and fill views): the picture centred at its shape with the deck right under it. */
+function FillColumn(props: {
+  readonly aspect: number | null;
+  readonly deck: ReactNode;
+  readonly deckShown: boolean;
+  readonly children: ReactNode;
+}) {
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const [deckHeight, setDeckHeight] = useState<number>(SHUTTLE_DEFAULT_DECK.video);
+  const aspect = props.aspect ?? 16 / 9;
+  const pictureHeight =
+    box === null ? 0 : Math.max(0, Math.min(box.width / aspect, box.height - deckHeight));
+  return (
+    <View
+      style={{ flex: 1, justifyContent: "center" }}
+      onLayout={(event) =>
+        setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })
+      }
+    >
+      <View style={{ height: Math.round(pictureHeight) }}>{props.children}</View>
+      <View
+        style={{ opacity: props.deckShown ? 1 : 0 }}
+        pointerEvents={props.deckShown ? "auto" : "none"}
+        onLayout={(event) => setDeckHeight(event.nativeEvent.layout.height)}
+      >
+        {props.deck}
+      </View>
     </View>
   );
 }
@@ -749,10 +651,9 @@ function ModalInsets(props: { readonly children: (insets: EdgeInsets) => ReactNo
 }
 
 /**
- * The full-screen Shuttle player: the app's own screen (not AVKit's), opened from a player's Full screen button or a
- * video tile. Portrait shows the title bar above the picture; landscape gives the picture the whole screen with the
- * title bar floating over it, fading with the player's deck. On iPhone the screen may turn while it is open (Rotate
- * turns it even under the rotation lock) and returns to portrait when it closes.
+ * The full-screen Shuttle player (the app's own screen, not AVKit's): the same native playback as the inline player, so
+ * opening and closing it never stops the sound. Landscape gives the picture the screen with the title bar floating
+ * over it; on iPhone Rotate turns the screen even under the rotation lock, and closing returns to portrait.
  */
 export function ShuttleFullscreen(props: {
   /** Null while the file's URL is being minted. */
@@ -760,18 +661,17 @@ export function ShuttleFullscreen(props: {
   readonly failed?: boolean;
   readonly title: string;
   readonly environmentId: string | null;
-  readonly start?: ShuttleFilmState | null;
   readonly actionsSource?: MediaActionsSource;
   readonly cacheKey?: string;
   readonly resolveUri?: () => Promise<string | null>;
-  /** With where the film is (null if it never reported). */
-  readonly onExit: (state: ShuttleFilmState | null) => void;
+  /** Starts playing unless its file already plays (default true: a video tile opened full screen). */
+  readonly autoPlay?: boolean;
+  readonly onExit: () => void;
 }) {
   const gt = useGT();
   const screen = useWindowDimensions();
   const landscape = screen.width > screen.height;
-  const latest = useRef<ShuttleFilmState | null>(props.start ?? null);
-  const close = () => props.onExit(latest.current);
+  const close = () => props.onExit();
   const media = useMediaActions(props.actionsSource, close);
   const [chrome] = useState(() => new Animated.Value(1));
   const [chromeShown, setChromeShown] = useState(true);
@@ -868,18 +768,11 @@ export function ShuttleFullscreen(props: {
                     environmentId={props.environmentId}
                     layout="fill"
                     fullscreen
-                    start={props.start}
-                    autoPlay={props.start ? props.start.playing : true}
+                    autoPlay={props.autoPlay !== false}
                     cacheKey={props.cacheKey}
                     paused={media.sharing}
                     resolveUri={props.resolveUri}
-                    onExitFullscreen={(state) => {
-                      latest.current = state;
-                      close();
-                    }}
-                    onState={(state) => {
-                      latest.current = state;
-                    }}
+                    onExitFullscreen={close}
                     onControlsChange={showChrome}
                   />
                 ) : (

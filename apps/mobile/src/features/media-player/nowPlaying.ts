@@ -4,16 +4,23 @@ import { useSyncExternalStore } from "react";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 
-import type { ShuttleFilmState, ShuttlePlayerKind } from "./shuttlePlayerHost";
+import {
+  command,
+  shuttleCurrentKey,
+  shuttleEngineState,
+  shuttleForget,
+  subscribeShuttleEngine,
+  useShuttleEngine,
+} from "./shuttleEngine";
+import type { ShuttlePlayerKind } from "./shuttlePlayerHost";
 
 /**
- * Media that keeps playing after its thread is left: the thread's player hands it here, the app's native carrier (iOS,
- * already playing in step, so there is no gap) or a hidden player at the app's root carries the sound on, and the
- * now-playing bar shows it. Going back to the thread hands it back to the inline player, which carries on from where
- * the sound is.
+ * Media that keeps playing after its thread is left. The app's one native player (shuttleEngine) simply plays on; this
+ * names what it plays for the now-playing bar, which shows it on other screens. Going back to the thread, its player
+ * shows the same playback again and the bar goes.
  */
 export interface NowPlayingItem {
-  /** The file's cache key (see ShuttlePlayer's cacheKey): the inline player that takes it back has the same one. */
+  /** The engine's key for the file (see ShuttlePlayer's cacheKey). */
   readonly key: string;
   readonly uri: string;
   readonly kind: ShuttlePlayerKind;
@@ -24,10 +31,6 @@ export interface NowPlayingItem {
   readonly projectTitle: string | null;
   /** The chat message holding the player, so the thread opens scrolled to it. */
   readonly messageId: string | null;
-  readonly resolveUri?: () => Promise<string | null>;
-  readonly start: ShuttleFilmState;
-  /** The native carrier playing it on (see shuttleCarrier); absent: the root's hidden player does. */
-  readonly carrierId?: string;
 }
 
 export interface NowPlayingProgress {
@@ -36,14 +39,7 @@ export interface NowPlayingProgress {
   readonly playing: boolean;
 }
 
-type Command = "play" | "pause" | "forget";
-
 let item: NowPlayingItem | null = null;
-/** The carrier an inline player took back (the root's controller then hands its audio session on, not stops it). */
-let adoptedCarrierId: string | null = null;
-let progress: NowPlayingProgress = { t: 0, d: null, playing: false };
-let latest: ShuttleFilmState | null = null;
-let send: ((command: Command) => void) | null = null;
 let openThread: ((item: NowPlayingItem) => void) | null = null;
 const listeners = new Set<() => void>();
 
@@ -58,62 +54,34 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** A thread's player was playing when its screen was left: its sound carries on from `item.start`. */
+// Another item took the player, or it stopped: the bar goes.
+subscribeShuttleEngine(() => {
+  if (item !== null && shuttleCurrentKey() !== item.key) clearNowPlaying();
+});
+
+/** A thread's player was playing when its screen was left: the bar shows it while it plays on. */
 export function handOffNowPlaying(next: NowPlayingItem) {
+  if (shuttleCurrentKey() !== next.key) return;
   item = next;
-  adoptedCarrierId = null;
-  latest = next.start;
-  progress = { t: next.start.t, d: null, playing: next.start.playing };
   emit();
 }
 
-/** Where the media is if the inline player for `key` in `threadId` is the one to take it back. */
-export function peekNowPlaying(key: string, threadId: string | null): ShuttleFilmState | null {
-  if (item === null || item.key !== key || item.threadId !== threadId) return null;
-  return latest ?? item.start;
-}
-
-/** The item the inline player for `key` in `threadId` would take back, or null. */
-export function peekNowPlayingItem(key: string, threadId: string | null): NowPlayingItem | null {
-  return item !== null && item.key === key && item.threadId === threadId ? item : null;
-}
-
-/**
- * The inline player for `key` in `threadId` takes the media back: returns where it is (and the carrier playing it,
- * which the player adopts and leaves playing until its film runs in step) and ends the hand-off, or null when this
- * player is not the one playing on.
- */
-export function adoptNowPlaying(
-  key: string,
-  threadId: string | null,
-): (ShuttleFilmState & { readonly carrierId?: string }) | null {
-  const current = peekNowPlayingItem(key, threadId);
-  const state = peekNowPlaying(key, threadId);
-  if (current === null || state === null) return null;
-  if (current.carrierId === undefined) send?.("pause");
-  else adoptedCarrierId = current.carrierId;
+/** The player for `key` in `threadId` is on screen again: the bar goes. Returns whether it was the bar's item. */
+export function adoptNowPlaying(key: string, threadId: string | null): boolean {
+  if (item === null || item.key !== key || item.threadId !== threadId) return false;
   clearNowPlaying();
-  return current.carrierId === undefined ? state : { ...state, carrierId: current.carrierId };
-}
-
-/** Whether an inline player took `carrierId` back (until the next hand-off). */
-export function wasCarrierAdopted(carrierId: string) {
-  return adoptedCarrierId === carrierId;
-}
-
-/** The carrier gave the item up (another film took the sound): the bar goes, the position stays. */
-export function endNowPlaying(carrierId: string) {
-  if (item?.carrierId === carrierId) clearNowPlaying();
+  return true;
 }
 
 /** Stops it, hides the bar and forgets where it was. */
 export function closeNowPlaying() {
-  send?.("forget");
+  if (item !== null) shuttleForget(item.key);
   clearNowPlaying();
 }
 
 export function toggleNowPlaying() {
-  send?.(progress.playing ? "pause" : "play");
+  if (item === null) return;
+  command(item.key, shuttleEngineState()?.playing === true ? "pause" : "play");
 }
 
 export function openNowPlayingThread() {
@@ -121,30 +89,9 @@ export function openNowPlayingThread() {
 }
 
 function clearNowPlaying() {
-  item = null;
-  latest = null;
-  progress = { t: 0, d: null, playing: false };
-  emit();
-}
-
-/** The root player reports where the sound is. */
-export function reportNowPlaying(state: ShuttleFilmState & { readonly d?: number | null }) {
   if (item === null) return;
-  latest = { t: state.t, rate: state.rate, playing: state.playing };
-  progress = { t: state.t, d: state.d ?? progress.d, playing: state.playing };
+  item = null;
   emit();
-}
-
-export function reportNowPlayingPlaying(playing: boolean) {
-  if (item === null || progress.playing === playing) return;
-  progress = { ...progress, playing };
-  if (latest) latest = { ...latest, playing };
-  emit();
-}
-
-/** The root player's controls, while it is mounted. */
-export function connectNowPlayingPlayer(commands: ((command: Command) => void) | null) {
-  send = commands;
 }
 
 /** The bar opens the item's thread at its message through `navigate` (the app's router lives outside the feature). */
@@ -175,5 +122,9 @@ export function useNowPlaying(): NowPlayingItem | null {
 }
 
 export function useNowPlayingProgress(): NowPlayingProgress {
-  return useSyncExternalStore(subscribe, () => progress);
+  const current = useNowPlaying();
+  const state = useShuttleEngine(current?.key ?? null);
+  return state === null
+    ? { t: 0, d: null, playing: false }
+    : { t: state.t, d: state.d > 0 ? state.d : null, playing: state.playing };
 }

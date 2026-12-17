@@ -49,7 +49,6 @@
     "sync:chip-icons": "node scripts/sync-context-chip-icons.mjs",
     "sync:link-icons": "node scripts/sync-link-icons.ts",
     "sync:pierre-icons": "node scripts/sync-pierre-file-icons.mjs",
-    "sync:shuttle-player": "node scripts/sync-shuttle-player.mts",
     "generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-uniwind-themes.mts",
     "generate:highlights": "node scripts/generate-highlights.mts",
     "generate:nitro": "cd modules/t3-highlights && nitrogen",

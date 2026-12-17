@@ -374,8 +374,6 @@ export default defineConfig({
       "apps/mobile/modules/t3-highlights/nitrogen/generated/**",
       "apps/mobile-nitro/Modules/T3Highlights/lexer/Vendor/**",
       "apps/mobile-nitro/Modules/T3Highlights/lexer/generated/**",
-      // The T3 Shuttle Player's phone page, vendored by apps/mobile/scripts/sync-shuttle-player.mts.
-      "apps/mobile/src/features/media-player/shuttlePlayerPage.generated.ts",
       "*.icon/**",
     ],
     sortPackageJson: {},
@@ -407,8 +405,6 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
-      // The T3 Shuttle Player's phone page, vendored by apps/mobile/scripts/sync-shuttle-player.mts.
-      "apps/mobile/src/features/media-player/shuttlePlayerPage.generated.ts",
     ],
     plugins: [
       "eslint",

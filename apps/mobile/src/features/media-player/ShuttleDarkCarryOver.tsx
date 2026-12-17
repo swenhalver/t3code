@@ -4,62 +4,72 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { readShuttleDark, saveShuttleDark } from "./shuttleDark";
 import { SHUTTLE_DARK_PREFIX, SHUTTLE_PLAYER_ORIGIN } from "./shuttlePlayerHost";
+import { carryOverShuttleSettings, SHUTTLE_SETTINGS_KEY } from "./shuttleSettings";
 
-const DONE_KEY = "t3-shuttle-dark-carried-over";
+const DARK_DONE_KEY = "t3-shuttle-dark-carried-over";
+const SETTINGS_DONE_KEY = "t3-shuttle-settings-carried-over";
 
-// The player page stores "1" for Dark mode on and removes the key for off.
-const READ_PAGE_DARK = `(function () {
+// The player page stored "1" for Dark mode on (and removed the key for off) and its settings as JSON.
+const READ_PAGE_STORAGE = `(function () {
   var on = [];
+  var settings = null;
   try {
     for (var i = 0; i < localStorage.length; i++) {
       var key = localStorage.key(i);
       if (key && key.indexOf(${JSON.stringify(SHUTTLE_DARK_PREFIX)}) === 0 && localStorage.getItem(key) === "1") on.push(key);
     }
+    settings = localStorage.getItem(${JSON.stringify(SHUTTLE_SETTINGS_KEY)});
   } catch (e) {}
-  window.ReactNativeWebView.postMessage(JSON.stringify(on));
+  window.ReactNativeWebView.postMessage(JSON.stringify({ dark: on, settings: settings }));
 })();
 true;`;
 
-function carriedOver() {
+function done(key: string) {
   try {
-    return Storage.getItemSync(DONE_KEY) !== null;
+    return Storage.getItemSync(key) !== null;
   } catch {
     return true;
   }
 }
 
 /**
- * Builds before the app kept Dark mode itself stored it only in the player WebView's storage, so its video thumbnails
- * stayed light until a player opened. Once per install, a hidden page reads those values into the app's store.
+ * The Shuttle player used to be a web page that kept Dark mode and its Skip length in the WebView's storage. Once per
+ * install, a hidden page under the same origin reads them into the app's own store (never over values saved since).
  */
 export function ShuttleDarkCarryOver() {
-  const [done, setDone] = useState(carriedOver);
-  if (done) return null;
+  const [pending, setPending] = useState(() => !done(DARK_DONE_KEY) || !done(SETTINGS_DONE_KEY));
+  if (!pending) return null;
   const onMessage = (event: WebViewMessageEvent) => {
-    let keys: unknown = [];
+    let value: unknown = null;
     try {
-      keys = JSON.parse(event.nativeEvent.data);
+      value = JSON.parse(event.nativeEvent.data);
     } catch {
-      keys = [];
+      value = null;
     }
-    if (Array.isArray(keys)) {
-      for (const key of keys) {
+    const page =
+      typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+    if (!done(DARK_DONE_KEY) && Array.isArray(page.dark)) {
+      for (const key of page.dark) {
         if (typeof key === "string" && readShuttleDark(key) === null) saveShuttleDark(key, true);
       }
     }
+    if (!done(SETTINGS_DONE_KEY)) {
+      carryOverShuttleSettings(typeof page.settings === "string" ? page.settings : null);
+    }
     try {
-      Storage.setItemSync(DONE_KEY, "1");
+      Storage.setItemSync(DARK_DONE_KEY, "1");
+      Storage.setItemSync(SETTINGS_DONE_KEY, "1");
     } catch {
       // Runs again next launch; saved values are never overwritten.
     }
-    setDone(true);
+    setPending(false);
   };
   return (
     <WebView
       source={{ html: "<!doctype html><title></title>", baseUrl: SHUTTLE_PLAYER_ORIGIN }}
       originWhitelist={["*"]}
       onShouldStartLoadWithRequest={(request) => request.url === SHUTTLE_PLAYER_ORIGIN}
-      injectedJavaScript={READ_PAGE_DARK}
+      injectedJavaScript={READ_PAGE_STORAGE}
       onMessage={onMessage}
       javaScriptEnabled
       domStorageEnabled
