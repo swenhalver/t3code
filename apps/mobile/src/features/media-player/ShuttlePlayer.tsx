@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   Animated,
+  AppState,
   Modal,
   Pressable,
   useWindowDimensions,
@@ -186,7 +187,15 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   );
 }
 
-type PageMethod = "pause" | "play" | "forget" | "setSource" | "setTheme" | "setDark" | "resume";
+type PageMethod =
+  | "pause"
+  | "play"
+  | "forget"
+  | "setSource"
+  | "setTheme"
+  | "setDark"
+  | "resume"
+  | "appState";
 
 function callPage(webview: RefObject<WebView<object> | null>, method: PageMethod, arg?: unknown) {
   const call = `window.__t3ShuttleMobile && window.__t3ShuttleMobile.${method}(${arg === undefined ? "" : JSON.stringify(arg)});`;
@@ -355,6 +364,16 @@ function ShuttleWebPlayer(props: ShuttlePlayerProps & { readonly onFailure: () =
     },
     [],
   );
+
+  // iOS pauses a WebView <video> with sound when the app leaves the screen; told the app left, the page carries the
+  // sound on in an <audio> until it is back (the page's mobile shell).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the app's foreground/background state to the running WebView page
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) =>
+      callPage(webview, "appState", state),
+    );
+    return () => subscription.remove();
+  }, []);
 
   // The page keeps its position when the screen or the caller pauses it. Leaving the app does not pause it.
   const focused = useScreenFocused();
