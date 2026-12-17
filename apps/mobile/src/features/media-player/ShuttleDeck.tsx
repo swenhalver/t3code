@@ -365,14 +365,17 @@ export function SkipIcon(props: {
   readonly direction: -1 | 1;
   readonly seconds: number;
   readonly size: number;
+  /** White over the picture (default), or the theme's ink on a card. */
+  readonly ink?: "white" | "foreground";
 }) {
   const base = props.direction < 0 ? "gobackward" : "goforward";
+  const tint = props.ink === "foreground" ? "accent-foreground" : "accent-white";
   if (SKIP_SYMBOLS.has(props.seconds)) {
     return (
       <SymbolView
         name={symbol(`${base}.${props.seconds}`)}
         size={props.size}
-        tintColorClassName="accent-white"
+        tintColorClassName={tint}
         type="monochrome"
       />
     );
@@ -382,10 +385,14 @@ export function SkipIcon(props: {
       <SymbolView
         name={symbol(base)}
         size={props.size - 6}
-        tintColorClassName="accent-white"
+        tintColorClassName={tint}
         type="monochrome"
       />
-      <Text className="text-[11px] font-t3-bold text-white">{props.seconds}</Text>
+      <Text
+        className={`text-[11px] font-t3-bold ${props.ink === "foreground" ? "text-foreground" : "text-white"}`}
+      >
+        {props.seconds}
+      </Text>
     </View>
   );
 }

@@ -1,5 +1,4 @@
 import { NavigationContext } from "@react-navigation/native";
-import { requireNativeView } from "expo";
 import { T, useGT } from "gt-react-native";
 import {
   type ReactNode,
@@ -19,7 +18,6 @@ import {
   useWindowDimensions,
   View,
   type StyleProp,
-  type ViewProps,
   type ViewStyle,
 } from "react-native";
 import {
@@ -45,7 +43,6 @@ import { saveShuttleDark, useShuttleDark } from "./shuttleDark";
 import {
   command,
   shuttleEngineState,
-  shuttleEngineSupported,
   shuttleLoad,
   shuttleSetSkip,
   useShuttleEngine,
@@ -58,25 +55,7 @@ import {
 import { savedShuttlePosition, shuttleMediaIdentity } from "./shuttlePositions";
 import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
 import { ShuttleThreadScopeContext, ThreadMediaMessageContext } from "./shuttleThreadScope";
-
-interface ShuttleVideoProps extends ViewProps {
-  readonly playerKey: string;
-  readonly source: string;
-  readonly posterTime: number;
-  readonly inverted: boolean;
-  readonly onMetadata?: (event: {
-    readonly nativeEvent: {
-      readonly width: number;
-      readonly height: number;
-      readonly duration: number;
-    };
-  }) => void;
-}
-
-/** The engine's picture for `playerKey` while it plays it, else a still of the file (T3ShuttleVideoView). */
-const ShuttleVideo = shuttleEngineSupported
-  ? requireNativeView<ShuttleVideoProps>("T3NativeControls", "ShuttleVideo")
-  : null;
+import { ShuttleVideo } from "./ShuttleVideoView";
 
 export interface ShuttlePlayerProps {
   /** An http(s) or local file URL the player can stream (see isShuttlePlayableUri). */
@@ -253,6 +232,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       threadTitle: scope.threadTitle ?? null,
       projectTitle: scope.projectTitle ?? null,
       messageId,
+      scope,
     });
   });
   const focused = useScreenFocused();

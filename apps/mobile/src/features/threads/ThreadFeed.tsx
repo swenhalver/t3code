@@ -505,8 +505,6 @@ export interface ThreadFeedProps {
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
-  /** A bar pinned under the header (the now-playing bar): the feed starts below it. */
-  readonly topAccessoryHeight?: number;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
@@ -3646,9 +3644,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
-  const topAccessory = props.topAccessoryHeight ?? 0;
-  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset + topAccessory;
-  const anchorTopInset = usesNativeAutomaticInsets ? barInset + topAccessory : topContentInset;
+  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
+  const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];

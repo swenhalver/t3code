@@ -47,7 +47,7 @@ public final class T3NativeControlsModule: Module {
 
     View(T3SidebarTabBarView.self) {
       ViewName("SidebarTabBar")
-      Events("onSelectionChange", "onCompose")
+      Events("onSelectionChange", "onCompose", "onBarLayout")
       Prop("tabs") { (view: T3SidebarTabBarView, value: [String]) in view.tabs = value }
       Prop("selectedTab") { (view: T3SidebarTabBarView, value: String) in view.selectedTab = value }
       Prop("selectedColor") { (view: T3SidebarTabBarView, value: UIColor) in view.selectedColor = value }
@@ -90,6 +90,7 @@ public final class T3NativeControlsModule: Module {
       Prop("posterTime") { (view: T3ShuttleVideoView, value: Double) in view.posterTime = value }
       Prop("source") { (view: T3ShuttleVideoView, value: String) in view.source = value }
       Prop("inverted") { (view: T3ShuttleVideoView, value: Bool) in view.inverted = value }
+      Prop("fill") { (view: T3ShuttleVideoView, value: Bool) in view.fill = value }
     }
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }

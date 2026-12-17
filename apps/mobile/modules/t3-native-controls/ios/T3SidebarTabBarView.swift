@@ -2,7 +2,8 @@ import ExpoModulesCore
 import UIKit
 
 private final class WorkspaceTabBar: UITabBar {
-  var onContentLayout: ((CGRect) -> Void)?
+  /// The buttons' row, and the glass capsule around it.
+  var onContentLayout: ((CGRect, CGRect) -> Void)?
 
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -17,7 +18,22 @@ private final class WorkspaceTabBar: UITabBar {
       return abs(size.width - $0.bounds.width) < 1 && abs(size.height - $0.bounds.height) < 1
     }
     let row = buttons.reduce(CGRect.null) { $0.union(convert($1.bounds, from: $1)) }
-    if !row.isNull { onContentLayout?(row) }
+    if !row.isNull { onContentLayout?(row, platterFrame(around: row, from: buttons.first)) }
+  }
+
+  /// The glass capsule drawn behind `row`: the largest of the buttons' ancestors that is still
+  /// narrower than the bar, or the row itself where the bar has no capsule.
+  private func platterFrame(around row: CGRect, from button: UIView?) -> CGRect {
+    var frame = row
+    var view = button?.superview
+    while let current = view, current !== self {
+      let candidate = convert(current.bounds, from: current)
+      if candidate.contains(row), candidate.width < bounds.width - 0.5, candidate.width > frame.width {
+        frame = candidate
+      }
+      view = current.superview
+    }
+    return frame
   }
 
   override func safeAreaInsetsDidChange() {
@@ -36,6 +52,8 @@ private final class WorkspaceTabBar: UITabBar {
 final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   let onSelectionChange = EventDispatcher()
   let onCompose = EventDispatcher()
+  let onBarLayout = EventDispatcher()
+  private var reportedBar: [String: Double] = [:]
   private let tabBar = WorkspaceTabBar()
   private let composeButton = UIButton(type: .system)
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
@@ -86,7 +104,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     ])
     // UIKit's floating row changes with window geometry. Follow its laid-out items
     // instead of estimating their position from a second set of safe-area updates.
-    tabBar.onContentLayout = { [weak self] frame in self?.layoutCompose(alongside: frame) }
+    tabBar.onContentLayout = { [weak self] row, platter in self?.layoutCompose(alongside: row, platter: platter) }
     composeButton.addAction(UIAction { [weak self] _ in self?.onCompose() }, for: .touchUpInside)
     composeButton.isHidden = true
     addSubview(composeButton)
@@ -139,11 +157,30 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     updateSelection()
   }
 
-  private func layoutCompose(alongside frame: CGRect) {
-    guard showsCompose, frame.height > 0 else { return }
-    let row = convert(frame, from: tabBar)
-    let size = row.height + 8
-    composeButton.frame = CGRect(x: row.maxX + 16, y: row.midY - size / 2, width: size, height: size)
+  private func layoutCompose(alongside frame: CGRect, platter: CGRect) {
+    guard frame.height > 0 else { return }
+    if showsCompose {
+      let row = convert(frame, from: tabBar)
+      let size = row.height + 8
+      composeButton.frame = CGRect(x: row.maxX + 16, y: row.midY - size / 2, width: size, height: size)
+    }
+    reportBar(convert(platter, from: tabBar))
+  }
+
+  /// Tells JS where the capsule (and compose beside it) sits in the window, so things floating
+  /// above the bar line up with it.
+  private func reportBar(_ platter: CGRect) {
+    guard let window else { return }
+    let pill = convert(platter, to: window)
+    let trailing = showsCompose ? convert(composeButton.frame, to: window).maxX : pill.maxX
+    let points: [String: CGFloat] = [
+      "left": pill.minX, "top": pill.minY, "height": pill.height, "right": trailing,
+      "windowWidth": window.bounds.width, "windowHeight": window.bounds.height,
+    ]
+    let body = points.mapValues { Double(($0 * 2).rounded() / 2) }
+    guard body != reportedBar else { return }
+    reportedBar = body
+    onBarLayout(body)
   }
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

@@ -1,8 +1,12 @@
+import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
 import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Platform, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { withUniwind } from "uniwind";
 
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import {
   closeNowPlaying,
   openNowPlayingThread,
@@ -11,104 +15,212 @@ import {
   useNowPlayingProgress,
   type NowPlayingItem,
 } from "./nowPlaying";
+import { SkipIcon, shuttleClock } from "./ShuttleDeck";
+import { command } from "./shuttleEngine";
+import { ShuttleFullscreen } from "./ShuttlePlayer";
+import { useShuttleSkip } from "./shuttleSettings";
+import { ShuttleThreadScopeContext } from "./shuttleThreadScope";
+import { ShuttleVideo } from "./ShuttleVideoView";
 
-/** The bar's height, progress line included: the screen moves its content down by this much. */
-export const NOW_PLAYING_BAR_HEIGHT = 54;
+/** The card's height, and the gap it keeps above the tab bar or composer. */
+export const NOW_PLAYING_CARD_HEIGHT = 70;
+export const NOW_PLAYING_CARD_GAP = 8;
 
-function clock(seconds: number) {
-  const whole = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(whole / 3600);
-  const minutes = Math.floor((whole % 3600) / 60);
-  const secs = String(whole % 60).padStart(2, "0");
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
-}
+const ART_SIZE = 50;
+const StyledGlassView = withUniwind(GlassView, { style: { fromClassName: "className" } });
 
-/** Whether the bar shows on a screen for `threadId` (null: a screen that is no thread). */
+/** Whether the card shows on a screen for `threadId` (null: a screen that is no thread). */
 export function useNowPlayingBarShown(threadId: string | null) {
   const item = useNowPlaying();
   return item !== null && item.threadId !== threadId;
 }
 
-/** Media still playing from another thread, pinned under the screen's header. */
-export function NowPlayingBar(props: { readonly top: number; readonly threadId: string | null }) {
+/**
+ * Media still playing from another thread, as a pill floating above the tab bar or composer. The caller places it
+ * with `style`.
+ */
+export function NowPlayingBar(props: {
+  readonly threadId: string | null;
+  readonly style?: StyleProp<ViewStyle>;
+}) {
   const item = useNowPlaying();
   if (item === null || item.threadId === props.threadId) return null;
-  return <NowPlayingBarContent item={item} top={props.top} />;
+  return <NowPlayingCard item={item} style={props.style} />;
 }
 
-function NowPlayingBarContent(props: { readonly item: NowPlayingItem; readonly top: number }) {
+function NowPlayingCard(props: {
+  readonly item: NowPlayingItem;
+  readonly style?: StyleProp<ViewStyle>;
+}) {
   const { item } = props;
   const gt = useGT();
   const progress = useNowPlayingProgress();
+  const skip = useShuttleSkip();
+  const [fullscreen, setFullscreen] = useState(false);
   const fraction = progress.d ? Math.min(1, Math.max(0, progress.t / progress.d)) : 0;
-  const title = item.threadTitle ? `${item.title} · ${item.threadTitle}` : item.title;
+  const video = item.kind === "video";
+  const subtitle = item.threadTitle
+    ? `${shuttleClock(progress.t)} · ${item.threadTitle}`
+    : shuttleClock(progress.t);
   return (
-    <View
-      accessibilityRole="toolbar"
-      accessibilityLabel={gt`Now playing`}
-      className="absolute right-0 left-0 border-b border-border-subtle bg-card"
-      style={{ top: props.top, height: NOW_PLAYING_BAR_HEIGHT }}
-    >
-      <View className="flex-1 flex-row items-center pl-3">
+    <View pointerEvents="box-none" style={props.style}>
+      <CardSurface>
+        <Pressable
+          // Audio has no picture to open; its tile opens the thread like the text beside it.
+          accessible={video}
+          accessibilityRole="button"
+          accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
+          onPress={video ? () => setFullscreen(true) : openNowPlayingThread}
+          className="items-center justify-center overflow-hidden rounded-full bg-subtle active:opacity-80"
+          style={{ width: ART_SIZE, height: ART_SIZE }}
+        >
+          {video && ShuttleVideo !== null ? (
+            <ShuttleVideo
+              playerKey={item.key}
+              source=""
+              posterTime={0}
+              inverted={false}
+              fill
+              style={{ width: ART_SIZE, height: ART_SIZE }}
+            />
+          ) : (
+            <SymbolView
+              name="waveform"
+              size={24}
+              tintColorClassName="accent-primary"
+              type="monochrome"
+            />
+          )}
+        </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt`Open ${{ title }}`}
+          accessibilityLabel={gt`Open ${{ title: item.title }}`}
           accessibilityHint={gt`Opens the thread it is playing from`}
-          className="min-w-0 flex-1 flex-row items-center gap-3 self-stretch active:opacity-70"
           onPress={openNowPlayingThread}
+          className="min-w-0 flex-1 justify-center gap-[3px] self-stretch active:opacity-70"
         >
-          <SymbolView
-            name="waveform"
-            size={18}
-            tintColorClassName="accent-primary"
-            type="monochrome"
-          />
-          <View className="min-w-0 flex-1">
-            <Text className="font-t3-medium text-sm text-foreground" numberOfLines={1}>
-              {title}
-            </Text>
-            {item.projectTitle ? (
-              <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                {item.projectTitle}
-              </Text>
-            ) : null}
+          <Text className="font-t3-semibold text-[14px] text-foreground" numberOfLines={1}>
+            {item.title}
+          </Text>
+          <Text className="text-xs tabular-nums text-foreground-secondary" numberOfLines={1}>
+            {subtitle}
+          </Text>
+          <View className="mt-[3px] h-[3px] overflow-hidden rounded-full bg-foreground/20">
+            <View
+              className="h-full rounded-full bg-primary"
+              style={{ width: `${fraction * 100}%` }}
+            />
           </View>
         </Pressable>
-        <Text className="pl-2 text-xs tabular-nums text-foreground-secondary">
-          {clock(progress.t)}
-        </Text>
-        <BarButton
-          label={progress.playing ? gt`Pause` : gt`Play`}
-          icon={progress.playing ? "pause.fill" : "play.fill"}
+        <CardButton
+          label={gt`Back ${{ seconds: skip }} seconds`}
+          width={32}
+          onPress={() => command(item.key, "skip", -skip)}
+        >
+          <SkipIcon direction={-1} seconds={skip} size={24} ink="foreground" />
+        </CardButton>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={progress.playing ? gt`Pause` : gt`Play`}
           onPress={toggleNowPlaying}
-        />
-        <BarButton label={gt`Stop and close`} icon="xmark" onPress={closeNowPlaying} />
-      </View>
-      <View className="h-0.5 bg-subtle">
-        <View className="h-full bg-primary" style={{ width: `${fraction * 100}%` }} />
-      </View>
+          hitSlop={2}
+          className="mx-0.5 size-10 items-center justify-center rounded-full bg-foreground active:opacity-70"
+        >
+          <SymbolView
+            name={progress.playing ? "pause.fill" : "play.fill"}
+            size={16}
+            tintColorClassName="accent-screen"
+            type="monochrome"
+          />
+        </Pressable>
+        <CardButton
+          label={gt`Forward ${{ seconds: skip }} seconds`}
+          width={32}
+          onPress={() => command(item.key, "skip", skip)}
+        >
+          <SkipIcon direction={1} seconds={skip} size={24} ink="foreground" />
+        </CardButton>
+        <CardButton
+          label={gt`Stop and forget position`}
+          width={26}
+          // Its slop reaches into the card's right padding rather than over the skip button.
+          slop={{ left: 4, right: 14 }}
+          onPress={closeNowPlaying}
+        >
+          <SymbolView
+            name="xmark"
+            size={12}
+            weight="semibold"
+            tintColorClassName="accent-foreground-secondary"
+            type="monochrome"
+          />
+        </CardButton>
+      </CardSurface>
+      {fullscreen ? (
+        <ShuttleThreadScopeContext.Provider value={item.scope}>
+          <ShuttleFullscreen
+            uri={item.uri}
+            title={item.title}
+            environmentId={item.environmentId}
+            cacheKey={item.key}
+            autoPlay={false}
+            onExit={() => setFullscreen(false)}
+          />
+        </ShuttleThreadScopeContext.Provider>
+      ) : null}
     </View>
   );
 }
 
-function BarButton(props: {
+/** The tab bar's own liquid glass where iOS has it, so the two read as one family; a plain card before that. */
+function CardSurface(props: { readonly children: ReactNode }) {
+  const { colorScheme } = useControlTheme();
+  const layout = "flex-row items-center gap-[9px] rounded-full pr-[14px] pl-[11px]";
+  if (Platform.OS === "ios" && isGlassEffectAPIAvailable()) {
+    return (
+      <StyledGlassView
+        glassEffectStyle="regular"
+        colorScheme={colorScheme}
+        className={layout}
+        style={{ height: NOW_PLAYING_CARD_HEIGHT }}
+      >
+        {props.children}
+      </StyledGlassView>
+    );
+  }
+  return (
+    <View
+      className={`${layout} border-[0.5px] border-border-subtle bg-card`}
+      style={{
+        height: NOW_PLAYING_CARD_HEIGHT,
+        boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+      }}
+    >
+      {props.children}
+    </View>
+  );
+}
+
+/** A glyph button whose visible box is narrower than 44 pt; hitSlop keeps the target 44 wide. */
+function CardButton(props: {
   readonly label: string;
-  readonly icon: AppSymbolName;
+  readonly width: number;
+  readonly slop?: { readonly left: number; readonly right: number };
   readonly onPress: () => void;
+  readonly children: ReactNode;
 }) {
+  const even = Math.max(0, (44 - props.width) / 2);
+  const slop = props.slop ?? { left: even, right: even };
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      className="h-11 w-11 items-center justify-center active:opacity-70"
       onPress={props.onPress}
+      hitSlop={slop}
+      className="h-11 items-center justify-center active:opacity-60"
+      style={{ width: props.width }}
     >
-      <SymbolView
-        name={props.icon}
-        size={15}
-        tintColorClassName="accent-foreground"
-        type="monochrome"
-      />
+      {props.children}
     </Pressable>
   );
 }

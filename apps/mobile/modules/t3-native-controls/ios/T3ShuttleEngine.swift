@@ -473,6 +473,13 @@ final class T3ShuttleVideoView: ExpoView {
   var source = "" { didSet { if source != oldValue { loadSource() } } }
   var posterTime = 0.0
   var inverted = false { didSet { if inverted != oldValue { drawPoster() } } }
+  /// Fills the view, cropping the picture (the now-playing card's artwork), instead of fitting it.
+  var fill = false {
+    didSet {
+      playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+      poster.contentMode = fill ? .scaleAspectFill : .scaleAspectFit
+    }
+  }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)

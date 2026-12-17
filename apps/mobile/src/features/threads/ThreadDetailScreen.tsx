@@ -243,11 +243,7 @@ import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
-import {
-  NOW_PLAYING_BAR_HEIGHT,
-  NowPlayingBar,
-  useNowPlayingBarShown,
-} from "../media-player/NowPlayingBar";
+import { NOW_PLAYING_CARD_GAP, NowPlayingBar } from "../media-player/NowPlayingBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -584,8 +580,6 @@ function ThreadDetailBody(
     threadTitle: props.selectedThread.title,
     projectTitle: threadProject?.title ?? null,
   };
-  const nowPlayingInset =
-    useNowPlayingBarShown(props.selectedThread.id) && !props.draftMode ? NOW_PLAYING_BAR_HEIGHT : 0;
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1766,7 +1760,6 @@ function ThreadDetailBody(
                             (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
                       }
                       contentMaxWidth={contentMaxWidth}
-                      topAccessoryHeight={nowPlayingInset}
                       historyControls={props.historyControls}
                       contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                       layoutVariant={layoutVariant}
@@ -1798,17 +1791,13 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
-      {showContent && !props.draftMode ? (
-        <NowPlayingBar top={navigationHeaderHeight} threadId={props.selectedThread.id} />
-      ) : null}
-
       {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + nowPlayingInset + 8}
+          top={navigationHeaderHeight + 8}
           onOpen={openBrowserPreview}
         />
       ) : null}
@@ -1873,6 +1862,13 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
               <View onLayout={handleComposerOverlayLayout} className="w-full">
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
+                  {/* Media playing on from another thread floats just above the composer. */}
+                  {props.draftMode ? null : (
+                    <NowPlayingBar
+                      threadId={props.selectedThread.id}
+                      style={{ marginHorizontal: 12, marginBottom: NOW_PLAYING_CARD_GAP }}
+                    />
+                  )}
                   <FloatingWorkingControl
                     colorScheme={isDarkMode ? "dark" : "light"}
                     status={floatingStatus}

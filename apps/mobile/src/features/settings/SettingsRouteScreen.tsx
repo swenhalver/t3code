@@ -1,4 +1,3 @@
-import { useTopAccessoryInset } from "../../components/ui/useBarInset";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
@@ -180,7 +179,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabControls();
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
-  const topAccessory = useTopAccessoryInset();
   const indexSections = useSettingsIndexSections();
   const sections = filterSettingsSections(
     [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
@@ -197,7 +195,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         className={`flex-1 ${listSurface}`}
         contentContainerClassName="gap-4 px-5 pt-4"
         contentContainerStyle={{
-          paddingTop: 16 + topAccessory,
           // The workspace's clearance keeps the last row above its search field and keyboard.
           paddingBottom:
             Platform.OS === "ios"

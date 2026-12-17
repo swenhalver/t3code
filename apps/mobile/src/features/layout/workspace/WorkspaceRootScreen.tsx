@@ -39,12 +39,13 @@ import {
   useWorkspaceTabs,
 } from "./WorkspaceTabsContext";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
-import { TopAccessoryInsetContext, useBarOverlap } from "../../../components/ui/useBarInset";
 import {
-  NOW_PLAYING_BAR_HEIGHT,
+  NOW_PLAYING_CARD_GAP,
+  NOW_PLAYING_CARD_HEIGHT,
   NowPlayingBar,
   useNowPlayingBarShown,
 } from "../../media-player/NowPlayingBar";
+import { useWorkspaceDockFrame } from "./workspaceDockFrame";
 import {
   WORKSPACE_DOCK,
   workspaceDockBottomClearance,
@@ -133,7 +134,7 @@ function WorkspaceRootContent() {
     />
   );
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
-  const bottomClearance =
+  const dockClearance =
     layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
       ? workspaceDockBottomClearance({ bottomInset: insets.bottom, keyboardHeight })
       : isDuoDevice(deviceType)
@@ -158,10 +159,22 @@ function WorkspaceRootContent() {
         separateBackground
       />
     ) : undefined;
+  // Beside a detail column the card shows over the detail's composer instead; a keyboard would cover it.
+  const nowPlayingShown =
+    useNowPlayingBarShown(null) && !sidebarNavigation && !headerOnly && keyboardHeight === 0;
+  const dock = useWorkspaceDockFrame();
+  // The card floats just above the tab bar's capsule, spanning it and compose; lists scroll on under it.
+  const nowPlayingPlacement =
+    dock !== null
+      ? {
+          left: dock.left,
+          right: dock.windowWidth - dock.right,
+          bottom: dock.windowHeight - dock.top + NOW_PLAYING_CARD_GAP,
+        }
+      : { left: 16, right: 16, bottom: dockClearance - 16 + NOW_PLAYING_CARD_GAP };
+  const bottomClearance =
+    dockClearance + (nowPlayingShown ? NOW_PLAYING_CARD_HEIGHT + NOW_PLAYING_CARD_GAP : 0);
   const context = { ...controls, bottomClearance };
-  // Beside a detail column the bar shows in the detail's header instead.
-  const nowPlayingShown = useNowPlayingBarShown(null) && !sidebarNavigation;
-  const barOverlap = useBarOverlap();
 
   return (
     <WorkspaceTabsContext value={context}>
@@ -201,28 +214,28 @@ function WorkspaceRootContent() {
                 : undefined,
           }}
         />
-        <TopAccessoryInsetContext value={nowPlayingShown ? NOW_PLAYING_BAR_HEIGHT : 0}>
-          <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
-            {/* Usage draws its own header, and skips its body itself. */}
-            {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
-              <WorkspaceSettingsList />
-            ) : enabled.length === 0 ? (
-              <WorkspaceNoTabs />
-            ) : state.selectedTab === "threads" ? (
-              <HomeRouteScreen />
-            ) : state.selectedTab === "pullRequests" ? (
-              <PullRequestsScreen />
-            ) : state.selectedTab === "issues" ? (
-              <IssuesScreen />
-            ) : (
-              <WorkspaceExtraTab
-                tab={state.selectedTab}
-                headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
-              />
-            )}
-          </SafeAreaInsetsContext>
-        </TopAccessoryInsetContext>
-        {nowPlayingShown && !headerOnly ? <NowPlayingBar top={barOverlap} threadId={null} /> : null}
+        <SafeAreaInsetsContext value={compactTabs ? { ...insets, bottom: 0 } : insets}>
+          {/* Usage draws its own header, and skips its body itself. */}
+          {headerOnly && (settingsOpen || state.selectedTab !== "usage") ? null : settingsOpen ? (
+            <WorkspaceSettingsList />
+          ) : enabled.length === 0 ? (
+            <WorkspaceNoTabs />
+          ) : state.selectedTab === "threads" ? (
+            <HomeRouteScreen />
+          ) : state.selectedTab === "pullRequests" ? (
+            <PullRequestsScreen />
+          ) : state.selectedTab === "issues" ? (
+            <IssuesScreen />
+          ) : (
+            <WorkspaceExtraTab
+              tab={state.selectedTab}
+              headerTrailing={state.selectedTab === "usage" ? usageComposeButton : undefined}
+            />
+          )}
+        </SafeAreaInsetsContext>
+        {nowPlayingShown ? (
+          <NowPlayingBar threadId={null} style={{ position: "absolute", ...nowPlayingPlacement }} />
+        ) : null}
         {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
           <WorkspaceTabDock placement="column" />
         ) : null}

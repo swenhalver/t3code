@@ -1,5 +1,6 @@
 import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
+import { useEffect } from "react";
 import { View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from "react-native";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { nativeSidebarColumnWidth } from "../../../lib/layout";
@@ -10,6 +11,7 @@ import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { publishWorkspaceDockFrame, type WorkspaceDockFrame } from "./workspaceDockFrame";
 
 const NativeSidebarTabBar = requireNativeView<
   ViewProps & {
@@ -22,6 +24,7 @@ const NativeSidebarTabBar = requireNativeView<
     compact?: boolean;
     onSelectionChange: (event: NativeSyntheticEvent<{ tab: string }>) => void;
     onCompose: () => void;
+    onBarLayout?: (event: NativeSyntheticEvent<WorkspaceDockFrame>) => void;
   }
 >("T3NativeControls", "SidebarTabBar");
 
@@ -56,6 +59,9 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           : windowWidth;
   // UIKit loses accessible names when updating nil-titled items in place.
   const tabBarKey = tabs.join(":");
+  const inWindow = props.placement === "window";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets the window bar's frame when it goes, so nothing stays lined up with it
+  useEffect(() => (inWindow ? () => publishWorkspaceDockFrame(null) : undefined), [inWindow]);
   return (
     <View
       pointerEvents="box-none"
@@ -82,6 +88,12 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         composeLabel={compose?.label ?? ""}
         compact={compact}
         onCompose={() => onCompose?.()}
+        onBarLayout={
+          inWindow
+            ? ({ nativeEvent: { left, top, height, right, windowWidth, windowHeight } }) =>
+                publishWorkspaceDockFrame({ left, top, height, right, windowWidth, windowHeight })
+            : undefined
+        }
         onSelectionChange={({ nativeEvent }) => {
           const tab = tabs.find((candidate) => candidate === nativeEvent.tab);
           if (tab) selectTab(tab);

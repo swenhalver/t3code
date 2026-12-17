@@ -12,7 +12,7 @@ import {
   subscribeShuttleEngine,
   useShuttleEngine,
 } from "./shuttleEngine";
-import type { ShuttlePlayerKind } from "./shuttlePlayerHost";
+import type { ShuttlePlayerKind, ShuttleThreadScope } from "./shuttlePlayerHost";
 
 /**
  * Media that keeps playing after its thread is left. The app's one native player (shuttleEngine) simply plays on; this
@@ -31,6 +31,8 @@ export interface NowPlayingItem {
   readonly projectTitle: string | null;
   /** The chat message holding the player, so the thread opens scrolled to it. */
   readonly messageId: string | null;
+  /** The thread's player scope, so the card's full-screen player keeps its Dark mode. */
+  readonly scope: ShuttleThreadScope;
 }
 
 export interface NowPlayingProgress {
