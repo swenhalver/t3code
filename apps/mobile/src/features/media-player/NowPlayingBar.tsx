@@ -141,7 +141,7 @@ function NowPlayingCard(props: {
           <SkipIcon direction={1} seconds={skip} size={24} ink="foreground" />
         </CardButton>
         <CardButton
-          label={gt`Stop and forget position`}
+          label={gt`Close player`}
           width={26}
           // Its slop reaches into the card's right padding rather than over the skip button.
           slop={{ left: 4, right: 14 }}

@@ -8,7 +8,7 @@ import {
   command,
   shuttleCurrentKey,
   shuttleEngineState,
-  shuttleForget,
+  shuttleClose,
   subscribeShuttleEngine,
   useShuttleEngine,
 } from "./shuttleEngine";
@@ -75,9 +75,9 @@ export function adoptNowPlaying(key: string, threadId: string | null): boolean {
   return true;
 }
 
-/** Stops it, hides the bar and forgets where it was. */
+/** Stops it, hides the bar and clears the lock screen; its position is kept, so playing it again resumes there. */
 export function closeNowPlaying() {
-  if (item !== null) shuttleForget(item.key);
+  if (item !== null) shuttleClose(item.key);
   clearNowPlaying();
 }
 

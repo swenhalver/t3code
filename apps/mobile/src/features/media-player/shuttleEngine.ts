@@ -8,7 +8,7 @@ import {
   isAudioSessionOwner,
   releaseAudioSession,
 } from "../../lib/audioSession";
-import { forgetShuttlePosition, keepShuttlePosition } from "./shuttlePositions";
+import { closeShuttlePosition, keepShuttlePosition } from "./shuttlePositions";
 import { shuttlePlaybackChanged } from "./shuttlePositionSession";
 
 /**
@@ -187,9 +187,12 @@ export function shuttleSetSkip(seconds: number) {
   void native?.shuttleSetSkip(seconds).catch(() => {});
 }
 
-/** Stops `key` and forgets where it was (the now-playing bar's close). */
-export function shuttleForget(key: string) {
-  forgetShuttlePosition(identities.get(key) ?? null);
+/**
+ * Stops `key` and unloads it, clearing the lock screen, but keeps where it was, so playing it again resumes there
+ * (the now-playing bar's close, as on the Mac).
+ */
+export function shuttleClose(key: string) {
+  if (state?.key === key) closeShuttlePosition(identities.get(key) ?? null, state.t, state.d);
   command(key, "stop");
 }
 

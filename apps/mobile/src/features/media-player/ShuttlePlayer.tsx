@@ -52,7 +52,8 @@ import {
   shuttleDarkScope,
   type ShuttlePlayerKind,
 } from "./shuttlePlayerHost";
-import { savedShuttlePosition, shuttleMediaIdentity } from "./shuttlePositions";
+import { shuttleMediaIdentity } from "./shuttleMediaIdentity";
+import { savedShuttlePosition } from "./shuttlePositions";
 import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
 import { ShuttleThreadScopeContext, ThreadMediaMessageContext } from "./shuttleThreadScope";
 import { ShuttleVideo } from "./ShuttleVideoView";

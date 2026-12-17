@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { shuttleMediaIdentity } from "./shuttleMediaIdentity";
+
+const claims = (value: Record<string, unknown>) =>
+  btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const media = (expiresAt: number, signature: string) =>
+  `${claims({ version: 1, kind: "media-file-exact", filePath: "/shoot/portrait.mp4", device: "1", inode: "2", expiresAt })}.${signature}`;
+
+describe("shuttleMediaIdentity", () => {
+  it("names the file behind a signed asset URL, with or without a trailing file name", () => {
+    expect(
+      shuttleMediaIdentity(`http://127.0.0.1:14855/api/assets/${media(1, "abc")}/portrait.mp4`),
+    ).toBe("file:/shoot/portrait.mp4");
+    expect(shuttleMediaIdentity(`http://127.0.0.1:14855/api/assets/${media(1, "abc")}`)).toBe(
+      "file:/shoot/portrait.mp4",
+    );
+  });
+
+  it("stays the same when the URL is signed again", () => {
+    expect(shuttleMediaIdentity(`https://host/api/assets/${media(1, "abc")}/portrait.mp4`)).toBe(
+      shuttleMediaIdentity(`https://host/api/assets/${media(2, "xyz")}/portrait.mp4`),
+    );
+  });
+
+  it("falls back to the URL's origin and path for other files", () => {
+    expect(shuttleMediaIdentity("https://example.com/clip.mp4?token=1")).toBe(
+      "url:https://example.com/clip.mp4",
+    );
+    expect(shuttleMediaIdentity("not a url")).toBeNull();
+  });
+});
