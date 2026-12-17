@@ -7,9 +7,10 @@ import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import type { ShuttleFilmState, ShuttlePlayerKind } from "./shuttlePlayerHost";
 
 /**
- * Media that keeps playing after its thread is left: the thread's player hands it here, a hidden player at the app's
- * root carries the sound on, and the now-playing bar shows it. Going back to the thread hands it back to the inline
- * player, which carries on from where the sound is.
+ * Media that keeps playing after its thread is left: the thread's player hands it here, the app's native carrier (iOS,
+ * already playing in step, so there is no gap) or a hidden player at the app's root carries the sound on, and the
+ * now-playing bar shows it. Going back to the thread hands it back to the inline player, which carries on from where
+ * the sound is.
  */
 export interface NowPlayingItem {
   /** The file's cache key (see ShuttlePlayer's cacheKey): the inline player that takes it back has the same one. */
@@ -25,6 +26,8 @@ export interface NowPlayingItem {
   readonly messageId: string | null;
   readonly resolveUri?: () => Promise<string | null>;
   readonly start: ShuttleFilmState;
+  /** The native carrier playing it on (see shuttleCarrier); absent: the root's hidden player does. */
+  readonly carrierId?: string;
 }
 
 export interface NowPlayingProgress {
@@ -36,6 +39,8 @@ export interface NowPlayingProgress {
 type Command = "play" | "pause" | "forget";
 
 let item: NowPlayingItem | null = null;
+/** The carrier an inline player took back (the root's controller then hands its audio session on, not stops it). */
+let adoptedCarrierId: string | null = null;
 let progress: NowPlayingProgress = { t: 0, d: null, playing: false };
 let latest: ShuttleFilmState | null = null;
 let send: ((command: Command) => void) | null = null;
@@ -56,6 +61,7 @@ function subscribe(listener: () => void) {
 /** A thread's player was playing when its screen was left: its sound carries on from `item.start`. */
 export function handOffNowPlaying(next: NowPlayingItem) {
   item = next;
+  adoptedCarrierId = null;
   latest = next.start;
   progress = { t: next.start.t, d: null, playing: next.start.playing };
   emit();
@@ -67,16 +73,37 @@ export function peekNowPlaying(key: string, threadId: string | null): ShuttleFil
   return latest ?? item.start;
 }
 
+/** The item the inline player for `key` in `threadId` would take back, or null. */
+export function peekNowPlayingItem(key: string, threadId: string | null): NowPlayingItem | null {
+  return item !== null && item.key === key && item.threadId === threadId ? item : null;
+}
+
 /**
- * The inline player for `key` in `threadId` takes the media back: returns where it is and ends the hand-off, or
- * null when this player is not the one playing on.
+ * The inline player for `key` in `threadId` takes the media back: returns where it is (and the carrier playing it,
+ * which the player adopts and leaves playing until its film runs in step) and ends the hand-off, or null when this
+ * player is not the one playing on.
  */
-export function adoptNowPlaying(key: string, threadId: string | null): ShuttleFilmState | null {
+export function adoptNowPlaying(
+  key: string,
+  threadId: string | null,
+): (ShuttleFilmState & { readonly carrierId?: string }) | null {
+  const current = peekNowPlayingItem(key, threadId);
   const state = peekNowPlaying(key, threadId);
-  if (state === null) return null;
-  send?.("pause");
+  if (current === null || state === null) return null;
+  if (current.carrierId === undefined) send?.("pause");
+  else adoptedCarrierId = current.carrierId;
   clearNowPlaying();
-  return state;
+  return current.carrierId === undefined ? state : { ...state, carrierId: current.carrierId };
+}
+
+/** Whether an inline player took `carrierId` back (until the next hand-off). */
+export function wasCarrierAdopted(carrierId: string) {
+  return adoptedCarrierId === carrierId;
+}
+
+/** The carrier gave the item up (another film took the sound): the bar goes, the position stays. */
+export function endNowPlaying(carrierId: string) {
+  if (item?.carrierId === carrierId) clearNowPlaying();
 }
 
 /** Stops it, hides the bar and forgets where it was. */

@@ -71,6 +71,18 @@ public final class T3NativeControlsModule: Module {
       MainActor.assumeIsolated { T3ShuttleCarrier.shared.setStandby(id: id, info: info) }
     }.runOnQueue(.main)
 
+    AsyncFunction("shuttleCarrierCarry") { (id: String, info: [String: Any]?) -> Bool in
+      MainActor.assumeIsolated { T3ShuttleCarrier.shared.carry(id: id, info: info) }
+    }.runOnQueue(.main)
+
+    AsyncFunction("shuttleCarrierAdopt") { (id: String, newId: String) -> [String: Any]? in
+      MainActor.assumeIsolated { T3ShuttleCarrier.shared.adopt(id: id, newId: newId) }
+    }.runOnQueue(.main)
+
+    AsyncFunction("shuttleCarrierCommand") { (id: String, name: String, value: Double) in
+      MainActor.assumeIsolated { T3ShuttleCarrier.shared.command(id: id, name: name, value: value) }
+    }.runOnQueue(.main)
+
     AsyncFunction("shuttleCarrierState") { (id: String) -> [String: Any]? in
       MainActor.assumeIsolated { T3ShuttleCarrier.shared.state(id: id) }
     }.runOnQueue(.main)

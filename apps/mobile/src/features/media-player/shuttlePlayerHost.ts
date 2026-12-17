@@ -77,6 +77,8 @@ export interface ShuttleHostConfig {
   readonly identitySrc?: string;
   /** iOS: the app carries the film's sound in its own player while off screen (see shuttleCarrier). */
   readonly nativeCarrier?: boolean;
+  /** The now-playing bar's close forgot this file's position: the page starts from the beginning. */
+  readonly forget?: boolean;
 }
 
 /** The page for one player: the vendored page with its settings in place of the host marker. */
