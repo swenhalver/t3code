@@ -29,27 +29,28 @@ export const NOW_PLAYING_CARD_GAP = 8;
 const ART_SIZE = 50;
 const StyledGlassView = withUniwind(GlassView, { style: { fromClassName: "className" } });
 
-/** Whether the card shows on a screen for `threadId` (null: a screen that is no thread). */
-export function useNowPlayingBarShown(threadId: string | null) {
-  const item = useNowPlaying();
-  return item !== null && item.threadId !== threadId;
+/** Whether the card shows: whenever the native player holds an item, as on the Mac. */
+export function useNowPlayingBarShown() {
+  return useNowPlaying() !== null;
 }
 
 /**
- * Media still playing from another thread, as a pill floating above the tab bar or composer. The caller places it
- * with `style`.
+ * The player's current item, playing or paused, as a pill floating above the tab bar or composer, on every screen
+ * (its source's thread included). `threadId` is the screen's thread (null: none), where the title scrolls to the
+ * source instead of opening its thread. The caller places it with `style`.
  */
 export function NowPlayingBar(props: {
   readonly threadId: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const item = useNowPlaying();
-  if (item === null || item.threadId === props.threadId) return null;
-  return <NowPlayingCard item={item} style={props.style} />;
+  if (item === null) return null;
+  return <NowPlayingCard item={item} hereThreadId={props.threadId} style={props.style} />;
 }
 
 function NowPlayingCard(props: {
   readonly item: NowPlayingItem;
+  readonly hereThreadId: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const { item } = props;
@@ -59,6 +60,8 @@ function NowPlayingCard(props: {
   const [fullscreen, setFullscreen] = useState(false);
   const fraction = progress.d ? Math.min(1, Math.max(0, progress.t / progress.d)) : 0;
   const video = item.kind === "video";
+  const here = item.threadId === props.hereThreadId;
+  const openSource = () => openNowPlayingThread(props.hereThreadId);
   const subtitle = item.threadTitle
     ? `${shuttleClock(progress.t)} · ${item.threadTitle}`
     : shuttleClock(progress.t);
@@ -66,11 +69,11 @@ function NowPlayingCard(props: {
     <View pointerEvents="box-none" style={props.style}>
       <CardSurface>
         <Pressable
-          // Audio has no picture to open; its tile opens the thread like the text beside it.
+          // Audio has no picture to open; its tile goes to the source like the text beside it.
           accessible={video}
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
-          onPress={video ? () => setFullscreen(true) : openNowPlayingThread}
+          onPress={video ? () => setFullscreen(true) : openSource}
           className="items-center justify-center overflow-hidden rounded-full bg-subtle active:opacity-80"
           style={{ width: ART_SIZE, height: ART_SIZE }}
         >
@@ -95,8 +98,10 @@ function NowPlayingCard(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ title: item.title }}`}
-          accessibilityHint={gt`Opens the thread it is playing from`}
-          onPress={openNowPlayingThread}
+          accessibilityHint={
+            here ? gt`Scrolls to it in this thread` : gt`Opens the thread it is playing from`
+          }
+          onPress={openSource}
           className="min-w-0 flex-1 justify-center gap-[3px] self-stretch active:opacity-70"
         >
           <Text className="font-t3-semibold text-[14px] text-foreground" numberOfLines={1}>

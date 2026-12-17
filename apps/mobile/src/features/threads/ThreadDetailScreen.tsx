@@ -1862,7 +1862,7 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
               <View onLayout={handleComposerOverlayLayout} className="w-full">
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
-                  {/* Media playing on from another thread floats just above the composer. */}
+                  {/* The player's current item (this thread's too) floats just above the composer. */}
                   {props.draftMode ? null : (
                     <NowPlayingBar
                       threadId={props.selectedThread.id}

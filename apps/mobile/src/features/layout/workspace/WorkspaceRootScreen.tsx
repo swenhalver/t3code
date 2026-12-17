@@ -161,7 +161,7 @@ function WorkspaceRootContent() {
     ) : undefined;
   // Beside a detail column the card shows over the detail's composer instead; a keyboard would cover it.
   const nowPlayingShown =
-    useNowPlayingBarShown(null) && !sidebarNavigation && !headerOnly && keyboardHeight === 0;
+    useNowPlayingBarShown() && !sidebarNavigation && !headerOnly && keyboardHeight === 0;
   const dock = useWorkspaceDockFrame();
   // The card floats just above the tab bar's capsule, spanning it and compose; lists scroll on under it.
   const nowPlayingPlacement =

@@ -1,4 +1,3 @@
-import { NavigationContext } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import {
   type ReactNode,
@@ -8,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import {
   Animated,
@@ -37,7 +35,7 @@ import {
   videoFullscreenOrientation,
 } from "../../lib/videoFullscreenOrientation";
 import { useMediaActions } from "../../state/mediaActions";
-import { adoptNowPlaying, handOffNowPlaying } from "./nowPlaying";
+import { showNowPlaying } from "./nowPlaying";
 import { formatSpeed, ShuttleCenterRow, ShuttleDeck, shuttleClock } from "./ShuttleDeck";
 import { saveShuttleDark, useShuttleDark } from "./shuttleDark";
 import {
@@ -100,23 +98,6 @@ function shuttleCacheKey(uri: string) {
 function fragmentStart(uri: string) {
   const match = /#t=(\d+(?:\.\d+)?)/.exec(uri);
   return match?.[1] ? Number(match[1]) : 0;
-}
-
-/** Whether the screen holding the player is the one on show; always true outside a navigator (the app's root). */
-function useScreenFocused() {
-  const navigation = useContext(NavigationContext);
-  return useSyncExternalStore(
-    (listener) => {
-      if (!navigation) return () => {};
-      const offFocus = navigation.addListener("focus", listener);
-      const offBlur = navigation.addListener("blur", listener);
-      return () => {
-        offFocus();
-        offBlur();
-      };
-    },
-    () => navigation?.isFocused() ?? true,
-  );
 }
 
 const DOUBLE_TAP_MS = 350;
@@ -217,13 +198,10 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reports changes only
   }, [playing]);
 
-  // Leaving the thread while its file plays: the bar shows it on other screens while it plays on. Coming back, the
-  // player here shows it again and the bar goes.
-  const handOff = useEffectEvent(() => {
+  // Playing from a thread: the now-playing bar shows it on every screen, this thread included, until it is closed.
+  const show = useEffectEvent(() => {
     if (props.fullscreen === true || scope === null || threadId === null) return;
-    const state = shuttleEngineState();
-    if (state?.key !== key || !state.playing) return;
-    handOffNowPlaying({
+    showNowPlaying({
       key,
       uri: props.uri,
       kind: props.kind,
@@ -236,15 +214,10 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       scope,
     });
   });
-  const focused = useScreenFocused();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows the now-playing bar for this file when its screen is left, and hides it when the screen is back
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- names this player's file for the now-playing bar once it plays
   useEffect(() => {
-    if (props.fullscreen === true) return;
-    if (!focused) handOff();
-    else adoptNowPlaying(key, threadId);
-  }, [focused, key, threadId, props.fullscreen]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a player unmounted while its file plays (iPad's split view, a row recycled) leaves it to the now-playing bar
-  useEffect(() => () => handOff(), []);
+    if (playing) show();
+  }, [playing]);
 
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const fullscreen = props.fullscreen === true;

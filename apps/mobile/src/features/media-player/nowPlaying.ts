@@ -13,11 +13,16 @@ import {
   useShuttleEngine,
 } from "./shuttleEngine";
 import type { ShuttlePlayerKind, ShuttleThreadScope } from "./shuttlePlayerHost";
+import {
+  nowPlayingAfterEngine,
+  nowPlayingAfterStart,
+  nowPlayingTitleAction,
+} from "./nowPlayingState";
 
 /**
- * Media that keeps playing after its thread is left. The app's one native player (shuttleEngine) simply plays on; this
- * names what it plays for the now-playing bar, which shows it on other screens. Going back to the thread, its player
- * shows the same playback again and the bar goes.
+ * What the app's one native player (shuttleEngine) holds, named for the now-playing bar. The bar shows it on every
+ * screen while the player holds it, playing or paused, until × closes it or another file takes the player (see
+ * nowPlayingState). In its own thread the source's player and the bar show the same playback.
  */
 export interface NowPlayingItem {
   /** The engine's key for the file (see ShuttlePlayer's cacheKey). */
@@ -42,7 +47,7 @@ export interface NowPlayingProgress {
 }
 
 let item: NowPlayingItem | null = null;
-let openThread: ((item: NowPlayingItem) => void) | null = null;
+let openThread: ((item: NowPlayingItem, scrollOnly: boolean) => void) | null = null;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -58,21 +63,15 @@ function subscribe(listener: () => void) {
 
 // Another item took the player, or it stopped: the bar goes.
 subscribeShuttleEngine(() => {
-  if (item !== null && shuttleCurrentKey() !== item.key) clearNowPlaying();
+  if (nowPlayingAfterEngine(item, shuttleCurrentKey()) === null) clearNowPlaying();
 });
 
-/** A thread's player was playing when its screen was left: the bar shows it while it plays on. */
-export function handOffNowPlaying(next: NowPlayingItem) {
-  if (shuttleCurrentKey() !== next.key) return;
-  item = next;
+/** A thread's player started playing `next`: the bar shows it, on every screen, until it is closed or replaced. */
+export function showNowPlaying(next: NowPlayingItem) {
+  const shown = nowPlayingAfterStart(item, next, shuttleCurrentKey());
+  if (shown === item) return;
+  item = shown;
   emit();
-}
-
-/** The player for `key` in `threadId` is on screen again: the bar goes. Returns whether it was the bar's item. */
-export function adoptNowPlaying(key: string, threadId: string | null): boolean {
-  if (item === null || item.key !== key || item.threadId !== threadId) return false;
-  clearNowPlaying();
-  return true;
 }
 
 /** Stops it, hides the bar and clears the lock screen; its position is kept, so playing it again resumes there. */
@@ -86,8 +85,9 @@ export function toggleNowPlaying() {
   command(item.key, shuttleEngineState()?.playing === true ? "pause" : "play");
 }
 
-export function openNowPlayingThread() {
-  if (item !== null) openThread?.(item);
+/** The bar's title on a screen for `hereThreadId`: scrolls to the source in its own thread, else opens that thread. */
+export function openNowPlayingThread(hereThreadId: string | null) {
+  if (item !== null) openThread?.(item, nowPlayingTitleAction(item, hereThreadId) === "scroll");
 }
 
 function clearNowPlaying() {
@@ -96,15 +96,19 @@ function clearNowPlaying() {
   emit();
 }
 
-/** The bar opens the item's thread at its message through `navigate` (the app's router lives outside the feature). */
+/**
+ * The bar opens the item's thread at its message through `navigate` (the app's router lives outside the feature), or
+ * in that thread only scrolls to the message.
+ */
 export function installNowPlayingNavigation(navigate: (href: string) => void) {
-  const open = (next: NowPlayingItem) => {
+  const open = (next: NowPlayingItem, scrollOnly: boolean) => {
     if (next.messageId !== null) {
       requestThreadMessageJump(
         scopedThreadKey(EnvironmentId.make(next.environmentId), ThreadId.make(next.threadId)),
         MessageId.make(next.messageId),
       );
     }
+    if (scrollOnly) return;
     navigate(
       `/threads/${encodeURIComponent(next.environmentId)}/${encodeURIComponent(next.threadId)}`,
     );
