@@ -6,12 +6,13 @@ Pod::Spec.new do |s|
   s.author         = 'T3 Tools'
   s.homepage       = 'https://t3tools.com'
   s.platforms      = {
-    :ios => '16.4',
+    :ios => '18.0',
   }
   s.source         = { :path => '.' }
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
+  s.dependency 'T3NativeControls'
   # Swift/Objective-C compatibility
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

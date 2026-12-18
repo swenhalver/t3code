@@ -55,12 +55,33 @@ do {
   let navigation = UINavigationController(rootViewController: screen)
   screen.view.addSubview(view)
   navigation.view.addSubview(screen.view)
-  let blocker = view.editor.gestureRecognizers?.first { $0 is ComposerBackGestureBlocker }
+  let blocker = view.editor.gestureRecognizers?.first { $0 is T3BackGestureBlocker }
   check(blocker != nil, "The composer must install its back-gesture blocker")
   check(blocker!.shouldBeRequiredToFail(by: navigation.interactivePopGestureRecognizer!),
         "The edge back gesture must wait for drags in the composer")
   check(blocker!.delegate?.gestureRecognizerShouldBegin?(blocker!) == false,
         "An unfocused composer must not hold back the back gesture")
+}
+
+// A seek bar's blocker holds the back gesture off every drag, and no other recognizer.
+do {
+  let bar = UIView()
+  let screen = UIViewController()
+  let navigation = UINavigationController(rootViewController: screen)
+  screen.view.addSubview(bar)
+  navigation.view.addSubview(screen.view)
+  let blocker = T3BackGestureBlocker(owner: bar)
+  bar.addGestureRecognizer(blocker)
+  check(blocker.shouldBeRequiredToFail(by: navigation.interactivePopGestureRecognizer!),
+        "The edge back gesture must wait for drags on a seek bar")
+  if #available(iOS 26.0, *), let contentPop = navigation.interactiveContentPopGestureRecognizer {
+    check(blocker.shouldBeRequiredToFail(by: contentPop),
+          "The full-screen back gesture must wait for drags on a seek bar")
+  }
+  check(blocker.delegate?.gestureRecognizerShouldBegin?(blocker) == true,
+        "A drag on a seek bar must always count")
+  check(!blocker.shouldBeRequiredToFail(by: UIPanGestureRecognizer()),
+        "Scrolling must not wait for a seek bar")
 }
 
 // A send clears the draft after an autocorrection the parent had not received yet.
