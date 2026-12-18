@@ -133,7 +133,7 @@ final class T3ShuttleEngine: NSObject {
   }
 
   func play(key: String) { if item?.key == key { play() } }
-  func pause(key: String) { if item?.key == key { player.pause() } }
+  func pause(key: String) { if item?.key == key { pause() } }
 
   func seek(key: String, to t: Double) {
     guard item?.key == key else { return }
@@ -262,6 +262,11 @@ final class T3ShuttleEngine: NSObject {
     changed()
   }
 
+  private func pause() {
+    pendingStart?.play = false
+    player.pause()
+  }
+
   private func seek(to t: Double) {
     guard let playerItem = player.currentItem else { return }
     let duration = seconds(of: playerItem.duration)
@@ -269,6 +274,11 @@ final class T3ShuttleEngine: NSObject {
     seekTarget = target
     ended = false
     unreachable = false
+    // Still loading: the item starts here once it is ready.
+    if pendingStart != nil {
+      pendingStart?.t = target
+      return changed()
+    }
     let generation = generation
     player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { done in
       DispatchQueue.main.async {
@@ -290,6 +300,7 @@ final class T3ShuttleEngine: NSObject {
       applyDark()
       if let start = pendingStart {
         pendingStart = nil
+        seekTarget = nil
         if start.t > 0.05 { seek(to: start.t) }
         player.defaultRate = rate
         if start.play { play() }
@@ -419,10 +430,10 @@ final class T3ShuttleEngine: NSObject {
     center.skipBackwardCommand.preferredIntervals = [NSNumber(value: skip)]
     let handlers: [(MPRemoteCommand, @MainActor (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus)] = [
       (center.playCommand, { _ in T3ShuttleEngine.shared.remote { $0.play() } }),
-      (center.pauseCommand, { _ in T3ShuttleEngine.shared.remote { $0.player.pause() } }),
+      (center.pauseCommand, { _ in T3ShuttleEngine.shared.remote { $0.pause() } }),
       (center.togglePlayPauseCommand, { _ in
         T3ShuttleEngine.shared.remote { engine in
-          if engine.player.timeControlStatus == .paused { engine.play() } else { engine.player.pause() }
+          if engine.player.timeControlStatus == .paused { engine.play() } else { engine.pause() }
         }
       }),
       (center.skipForwardCommand, { event in
