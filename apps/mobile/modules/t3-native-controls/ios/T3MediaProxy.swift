@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// asks for bytes a little at a time, and over T3 Connect or cellular every request waits a round trip, so even a
 /// small file stalls. The proxy answers WebKit's range requests from a bounded on-disk cache that it keeps filled
 /// well ahead of the playhead with larger, parallel upstream requests, and it can fetch the start of a file before
-/// it is played. Bytes WebKit is waiting for come first, then read-ahead, then background prefetch (one at a time).
+/// it is played. What to fetch next follows from who is reading where right now (see `nextJob`): a seek gets the whole
+/// link until it can play, then come other waiting readers, read-ahead and background prefetch (one at a time).
 /// It also serves files on this device (drafts not sent yet), which the WebView cannot read from its http page.
 final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   static let shared = T3MediaProxy()
@@ -15,17 +16,22 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private static let chunkSize = 256 * 1024
   private static let demandRun = 2
   private static let aheadRun = 8
-  private static let queuedAheadRuns = 4
+  /// Fetched alone after a jump, so the picture is not sharing the link with bytes nobody waits for yet.
+  private static let runway = 8
+  /// A new request this close past the last one carries on from it; farther away it is a jump.
+  private static let near = 16
+  private static let requestTimeout: TimeInterval = 10
+  /// How long dropped or refused requests are tried again before the player is told the file cannot be loaded.
+  private static let giveUpAfter: TimeInterval = 60
   private static let cacheBudget = 512 * 1024 * 1024
   private static let aheadBytes = 32 * 1024 * 1024
 
-  private enum Priority: Int { case demand = 0, ahead = 1, prefetch = 2 }
+  private enum Priority { case demand, ahead, prefetch }
 
   private struct Job {
     let entry: Entry
-    let first: Int
-    let count: Int
-    var priority: Priority
+    let chunks: Range<Int>
+    let priority: Priority
   }
 
   private final class Entry {
@@ -37,13 +43,13 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var contentType = "application/octet-stream"
     var have = Set<Int>()
     var busy = Set<Int>()
-    var waiters: [Int: [(Bool) -> Void]] = [:]
     var file: FileHandle?
     var lastUsed = Date()
-    var serving = 0
-    var playhead: Int?
     var prefetchChunks = 0
+    /// Failed requests since the last chunk that arrived, when they began, and when to try again.
     var failures = 0
+    var failingSince: Date?
+    var retryAt = Date.distantPast
     /// A file on this device: read in place (never written, never evicted), every chunk present.
     var local = false
 
@@ -57,19 +63,48 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var chunkCount: Int? { size.map { ($0 + T3MediaProxy.chunkSize - 1) / T3MediaProxy.chunkSize } }
   }
 
+  /// A player's request for bytes, until it has them all or hangs up.
+  private final class Reader {
+    let entry: Entry
+    let serial: Int
+    var chunk: Int
+    var sent = 0
+    var waiting: ((Bool) -> Void)?
+
+    init(entry: Entry, serial: Int, chunk: Int) {
+      self.entry = entry
+      self.serial = serial
+      self.chunk = chunk
+    }
+  }
+
+  /// Where the film plays: the last place a player jumped to, and how far it has read from there.
+  private struct Spot {
+    let entry: Entry
+    let start: Int
+    var position: Int
+    /// The newest reader here; an older one elsewhere is from before the jump.
+    var serial: Int
+    var readAt = Date()
+
+    func holds(_ other: Entry, _ chunk: Int) -> Bool {
+      other === entry && chunk >= start && chunk <= position + T3MediaProxy.near
+    }
+  }
+
   private final class Transfer {
     let job: Job
     let task: URLSessionDataTask
     var begin: Int
     var offset: Int
     var ok = false
-    /// The server's answer was refused (an error status or a size or range that makes no sense).
+    /// Trying again cannot help: the server refused, or its answer or the disk makes no sense.
     var rejected = false
 
     init(job: Job, task: URLSessionDataTask) {
       self.job = job
       self.task = task
-      begin = job.first * T3MediaProxy.chunkSize
+      begin = job.chunks.lowerBound * T3MediaProxy.chunkSize
       offset = begin
     }
   }
@@ -80,8 +115,10 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private var port: UInt16 = 0
   private var entries: [String: Entry] = [:]
   private var idsByKey: [String: String] = [:]
-  private var jobs: [Job] = []
-  private var running: [Priority: Int] = [:]
+  private var readers: [Int: Reader] = [:]
+  private var lastSerial = 0
+  private var spot: Spot?
+  private var prefetching: [Entry] = []
   private let directory: URL
   private lazy var session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
@@ -94,6 +131,9 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     delegateQueue.maxConcurrentOperationCount = 1
     return URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
   }()
+
+  /// Called with the loopback URL of a file a player waits for that cannot be loaded.
+  var onFailure: ((URL) -> Void)?
 
   override private init() {
     directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -121,9 +161,13 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       guard let port = ensureListener() else { return nil }
       let found = scheme == "file" ? localEntry(key: key, file: target) : entry(key: key, upstream: target)
       guard let entry = found else { return nil }
-      let ext = target.pathExtension.isEmpty ? "" : ".\(target.pathExtension)"
-      return "http://127.0.0.1:\(port)/m/\(entry.id)\(ext)"
+      return Self.address(entry, port: port)
     }
+  }
+
+  private static func address(_ entry: Entry, port: UInt16) -> String {
+    let ext = entry.upstream.pathExtension
+    return "http://127.0.0.1:\(port)/m/\(entry.id)\(ext.isEmpty ? "" : ".\(ext)")"
   }
 
   /// Quietly fetches the first `bytes` of a file so pressing play starts at once.
@@ -134,7 +178,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     queue.async {
       let entry = self.entry(key: key, upstream: target)
       entry.prefetchChunks = max(entry.prefetchChunks, (bytes + Self.chunkSize - 1) / Self.chunkSize)
-      self.queuePrefetch(entry)
+      if !self.prefetching.contains(where: { $0 === entry }) { self.prefetching.append(entry) }
       self.pump()
     }
   }
@@ -142,8 +186,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   func cancelPrefetch(key: String) {
     queue.async {
       guard let id = self.idsByKey[key], let entry = self.entries[id] else { return }
-      entry.prefetchChunks = 0
-      self.dropJobs { $0.entry === entry && $0.priority == .prefetch }
+      self.stopPrefetch(entry)
     }
   }
 
@@ -153,6 +196,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     if let id = idsByKey[key], let existing = entries[id] {
       existing.upstream = upstream
       existing.failures = 0
+      existing.failingSince = nil
+      existing.retryAt = .distantPast
       existing.lastUsed = Date()
       return existing
     }
@@ -213,7 +258,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     let cached = entries.values.filter { !$0.local }
     var total = cached.reduce(0) { $0 + $1.have.count * Self.chunkSize }
     guard total > Self.cacheBudget else { return }
-    for entry in cached.sorted(by: { $0.lastUsed < $1.lastUsed }) where entry.serving == 0 {
+    for entry in cached.sorted(by: { $0.lastUsed < $1.lastUsed })
+    where spot?.entry !== entry && !readers.values.contains(where: { $0.entry === entry }) {
       total -= entry.have.count * Self.chunkSize
       entry.have.removeAll()
       try? entry.file?.close()
@@ -225,137 +271,149 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
 
   // MARK: - Upstream scheduling
 
-  private func isPending(_ entry: Entry, _ chunk: Int) -> Bool {
-    entry.have.contains(chunk) || entry.busy.contains(chunk)
+  private func isFree(_ entry: Entry, _ chunk: Int) -> Bool {
+    !entry.have.contains(chunk) && !entry.busy.contains(chunk)
   }
 
-  /// Queues a run of missing chunks from `first` (stops at the first present or queued one).
-  private func enqueue(_ entry: Entry, from first: Int, run: Int, priority: Priority) {
-    var count = 0
-    let limit = entry.chunkCount ?? Int.max
-    while count < run, first + count < limit, !isPending(entry, first + count) { count += 1 }
-    guard count > 0 else { return }
-    for index in first..<(first + count) { entry.busy.insert(index) }
-    jobs.append(Job(entry: entry, first: first, count: count, priority: priority))
+  /// The chunks to fetch from `first`: up to `run`, stopping at the end or at one already here or on its way.
+  private func job(_ entry: Entry, from first: Int, run: Int, _ priority: Priority) -> Job? {
+    guard entry.retryAt <= Date() else { return nil }
+    let limit = min(first + run, entry.chunkCount ?? Int.max)
+    var end = first
+    while end < limit, isFree(entry, end) { end += 1 }
+    return end > first ? Job(entry: entry, chunks: first..<end, priority: priority) : nil
   }
 
-  private func dropJobs(where matches: (Job) -> Bool) {
-    for job in jobs where matches(job) {
-      for index in job.first..<(job.first + job.count) { job.entry.busy.remove(index) }
-    }
-    jobs.removeAll(where: matches)
-  }
-
-  /// Bytes WebKit is waiting for: fetched before everything else. A seek also drops read-ahead for the old spot.
-  private func demand(_ entry: Entry, _ chunk: Int) {
-    let window = chunk..<(chunk + Self.aheadBytes / Self.chunkSize)
-    dropJobs { $0.entry === entry && $0.priority == .ahead && !window.contains($0.first) }
-    for transfer in transfers.values where transfer.job.entry === entry && transfer.job.priority == .ahead {
-      let run = transfer.job.first..<(transfer.job.first + transfer.job.count)
-      if !run.contains(chunk), !window.contains(transfer.job.first) { transfer.task.cancel() }
-    }
-    if let index = jobs.firstIndex(where: { $0.entry === entry && $0.first <= chunk && chunk < $0.first + $0.count }) {
-      jobs[index].priority = .demand
-    } else if !entry.busy.contains(chunk) {
-      enqueue(entry, from: chunk, run: Self.demandRun, priority: .demand)
-    }
-    pump()
-  }
-
-  private func readAhead(_ entry: Entry) {
-    guard let playhead = entry.playhead, let count = entry.chunkCount else { return }
-    let limit = min(count, playhead + 1 + Self.aheadBytes / Self.chunkSize)
-    var queued = jobs.filter { $0.entry === entry && $0.priority == .ahead }.count
-    var chunk = playhead + 1
-    while chunk < limit, queued < Self.queuedAheadRuns {
-      if isPending(entry, chunk) {
-        chunk += 1
-        continue
+  /// Worked out afresh each time from what the readers need now, so nothing queued for an old spot is left to run.
+  private func nextJob() -> Job? {
+    if let spot {
+      let runway = spot.start..<min(spot.start + Self.runway, spot.entry.chunkCount ?? Int.max)
+      if let chunk = runway.first(where: { !spot.entry.have.contains($0) }) {
+        return job(spot.entry, from: chunk, run: runway.upperBound - chunk, .demand)
       }
-      enqueue(entry, from: chunk, run: Self.aheadRun, priority: .ahead)
-      queued += 1
-      chunk += Self.aheadRun
     }
-    pump()
-  }
-
-  private func queuePrefetch(_ entry: Entry) {
-    let limit = min(entry.prefetchChunks, entry.chunkCount ?? entry.prefetchChunks)
-    var chunk = 0
-    while chunk < limit {
-      if isPending(entry, chunk) {
-        chunk += 1
-        continue
+    let running = Dictionary(grouping: transfers.values, by: \.job.priority).mapValues(\.count)
+    let waiting = readers.values.filter { $0.waiting != nil }.sorted { $0.serial > $1.serial }
+    if running[.demand, default: 0] < 4 {
+      for reader in waiting {
+        if let job = job(reader.entry, from: reader.chunk, run: Self.demandRun, .demand) { return job }
       }
-      enqueue(entry, from: chunk, run: min(Self.aheadRun, limit - chunk), priority: .prefetch)
-      chunk += Self.aheadRun
     }
-    // A file whose index sits at the end (not "fast start") needs its tail before the first frame.
-    if entry.prefetchChunks > 0, let count = entry.chunkCount, count > limit + 2 {
-      enqueue(entry, from: count - 2, run: 2, priority: .prefetch)
+    if let spot, running[.ahead, default: 0] < 2 {
+      let end = min(spot.position + 1 + Self.aheadBytes / Self.chunkSize, spot.entry.chunkCount ?? 0)
+      if spot.start < end, let chunk = (spot.start..<end).first(where: { isFree(spot.entry, $0) }),
+         let job = job(spot.entry, from: chunk, run: min(Self.aheadRun, end - chunk), .ahead) {
+        return job
+      }
     }
+    return transfers.isEmpty && waiting.isEmpty ? nextPrefetch() : nil
   }
 
-  /// Waited-for bytes get their own connections; read-ahead uses two; background prefetch runs alone, one request at a
-  /// time, only while nothing else needs the network.
-  private func canStart(_ priority: Priority) -> Bool {
-    switch priority {
-    case .demand: return running[.demand, default: 0] < 4
-    case .ahead: return running[.ahead, default: 0] < 2
-    case .prefetch:
-      return running.values.reduce(0, +) == 0 && !jobs.contains { $0.priority != .prefetch }
+  private func nextPrefetch() -> Job? {
+    while let entry = prefetching.first {
+      let limit = min(entry.prefetchChunks, entry.chunkCount ?? entry.prefetchChunks)
+      if let chunk = (0..<limit).first(where: { isFree(entry, $0) }) {
+        return job(entry, from: chunk, run: min(Self.aheadRun, limit - chunk), .prefetch)
+      }
+      // A file whose index sits at the end (not "fast start") needs its tail before the first frame.
+      if let count = entry.chunkCount, count > limit + 2, let tail = job(entry, from: count - 2, run: 2, .prefetch) {
+        return tail
+      }
+      stopPrefetch(entry)
     }
+    return nil
+  }
+
+  private func stopPrefetch(_ entry: Entry) {
+    entry.prefetchChunks = 0
+    prefetching.removeAll { $0 === entry }
   }
 
   private func pump() {
-    while let index = jobs.indices
-      .sorted(by: { (jobs[$0].priority.rawValue, $0) < (jobs[$1].priority.rawValue, $1) })
-      .first(where: { canStart(jobs[$0].priority) }) {
-      start(jobs.remove(at: index))
+    // Nobody reads at the spot any more, but someone waits elsewhere: that is where the film plays.
+    if let spot, spot.readAt.timeIntervalSinceNow < -1,
+       !readers.values.contains(where: { spot.holds($0.entry, $0.chunk) }),
+       let reader = readers.values.filter({ $0.waiting != nil }).max(by: { $0.serial < $1.serial }) {
+      jump(reader)
+    }
+    while let job = nextJob() { start(job) }
+  }
+
+  /// Moves the spot to `reader` and gives it the link: everything else stops, unless it is about to reach it.
+  private func jump(_ reader: Reader) {
+    spot = Spot(entry: reader.entry, start: reader.chunk, position: reader.chunk, serial: reader.serial)
+    for transfer in transfers.values {
+      let arriving = transfer.offset / Self.chunkSize
+      if transfer.job.entry === reader.entry, transfer.job.chunks.contains(reader.chunk), arriving >= reader.chunk - 2 {
+        continue
+      }
+      abandon(transfer)
     }
   }
 
+  private func abandon(_ transfer: Transfer) {
+    transfers[transfer.task.taskIdentifier] = nil
+    transfer.job.entry.busy.subtract(transfer.job.chunks)
+    transfer.task.cancel()
+  }
+
+  /// `reader` is at its `chunk`. A newer reader somewhere else is a seek, unless it only picks up a cached piece.
+  private func follow(_ reader: Reader) {
+    if var here = spot, here.holds(reader.entry, reader.chunk) {
+      here.position = max(here.position, reader.chunk)
+      here.serial = max(here.serial, reader.serial)
+      here.readAt = Date()
+      spot = here
+    } else if reader.serial > spot?.serial ?? 0, reader.waiting != nil || reader.sent >= 2 {
+      jump(reader)
+    }
+    pump()
+  }
+
   private func start(_ job: Job) {
-    running[job.priority, default: 0] += 1
-    let offset = job.first * Self.chunkSize
+    job.entry.busy.formUnion(job.chunks)
+    let offset = job.chunks.lowerBound * Self.chunkSize
     var request = URLRequest(url: job.entry.upstream)
-    request.setValue("bytes=\(offset)-\(offset + job.count * Self.chunkSize - 1)", forHTTPHeaderField: "Range")
+    request.setValue("bytes=\(offset)-\(job.chunks.upperBound * Self.chunkSize - 1)", forHTTPHeaderField: "Range")
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+    if job.priority != .prefetch { request.timeoutInterval = Self.requestTimeout }
     let task = session.dataTask(with: request)
     task.priority = job.priority == .prefetch ? URLSessionTask.lowPriority : URLSessionTask.highPriority
     transfers[task.taskIdentifier] = Transfer(job: job, task: task)
     task.resume()
   }
 
-  /// `counts`: false for a request the proxy cancelled itself (a seek), which is no sign of a failing upstream.
-  private func finish(_ transfer: Transfer, completed: Bool, counts: Bool) {
-    let job = transfer.job
-    running[job.priority, default: 1] -= 1
-    let entry = job.entry
-    let run = job.first..<(job.first + job.count)
-    for index in run { entry.busy.remove(index) }
-    let missing = run.filter { !entry.have.contains($0) && $0 < (entry.chunkCount ?? Int.max) }
-    if completed, missing.isEmpty {
-      entry.failures = 0
-    } else if counts {
-      entry.failures += 1
-    }
-    for index in missing {
-      guard let waiters = entry.waiters[index], !waiters.isEmpty else { continue }
-      if entry.failures < 3 {
-        // A dropped request is fetched again while WebKit still waits for it.
-        demand(entry, index)
-      } else {
-        entry.waiters[index] = nil
-        for waiter in waiters { waiter(false) }
-      }
-    }
-    if completed {
-      if entry.prefetchChunks > 0 { queuePrefetch(entry) }
-      readAhead(entry)
-      evictIfNeeded()
-    }
+  private func finish(_ transfer: Transfer, completed: Bool) {
+    let entry = transfer.job.entry
+    let chunks = transfer.job.chunks.clamped(to: 0..<(entry.chunkCount ?? Int.max))
+    entry.busy.subtract(transfer.job.chunks)
+    if completed, chunks.allSatisfy(entry.have.contains) { evictIfNeeded() } else { failed(entry, refused: transfer.rejected) }
     pump()
+  }
+
+  /// A dropped connection is tried again, at once and then ever more slowly, while the player keeps waiting: cutting it
+  /// off instead makes AVPlayer stop asking for 30 s. Only a refusal, or too long without an answer, ends the wait.
+  private func failed(_ entry: Entry, refused: Bool) {
+    let since = entry.failingSince ?? Date()
+    if !refused, since.timeIntervalSinceNow > -Self.giveUpAfter {
+      entry.failingSince = since
+      entry.failures += 1
+      let delay = entry.failures == 1 ? 0 : min(2, 0.125 * pow(2, Double(entry.failures - 1)))
+      entry.retryAt = Date().addingTimeInterval(delay)
+      queue.asyncAfter(deadline: .now() + delay + 0.01) { self.pump() }
+      return
+    }
+    entry.failures = 0
+    entry.failingSince = nil
+    stopPrefetch(entry)
+    if spot?.entry === entry { spot = nil }
+    let waiting = readers.values.compactMap { reader -> ((Bool) -> Void)? in
+      guard reader.entry === entry, let done = reader.waiting else { return nil }
+      reader.waiting = nil
+      return done
+    }
+    for done in waiting { done(false) }
+    if !waiting.isEmpty, let url = URL(string: Self.address(entry, port: port)) { onFailure?(url) }
   }
 
   func urlSession(
@@ -388,6 +446,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     case 200:
       transfer.begin = 0
       if let size = Self.saneSize(Int(http.expectedContentLength)) { entry.size = size }
+    case 408, 425, 429, 500...:
+      return completionHandler(.cancel)
     default:
       return reject()
     }
@@ -404,6 +464,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     let entry = transfer.job.entry
     guard write(data, at: transfer.offset, to: entry) else {
       transfer.ok = false
+      transfer.rejected = true
       return dataTask.cancel()
     }
     let from = transfer.offset
@@ -413,7 +474,13 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       let chunkStart = index * Self.chunkSize
       if chunkStart >= transfer.begin, min(chunkStart + Self.chunkSize, size) <= transfer.offset,
          entry.have.insert(index).inserted {
-        for waiter in entry.waiters.removeValue(forKey: index) ?? [] { waiter(true) }
+        entry.failures = 0
+        entry.failingSince = nil
+        for reader in readers.values where reader.entry === entry && reader.chunk == index {
+          let done = reader.waiting
+          reader.waiting = nil
+          done?(true)
+        }
       }
       index += 1
     }
@@ -421,17 +488,17 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     guard let transfer = transfers.removeValue(forKey: task.taskIdentifier) else { return }
-    let cancelled = (error as? URLError)?.code == .cancelled
-    finish(transfer, completed: error == nil && transfer.ok, counts: !cancelled || transfer.rejected)
+    finish(transfer, completed: error == nil && transfer.ok)
   }
 
-  private func whenAvailable(_ entry: Entry, _ chunk: Int, _ done: @escaping (Bool) -> Void) {
-    if entry.have.contains(chunk) {
+  private func whenAvailable(_ reader: Reader, _ chunk: Int, _ done: @escaping (Bool) -> Void) {
+    reader.chunk = chunk
+    if reader.entry.have.contains(chunk) {
       done(true)
-      return
+    } else {
+      reader.waiting = done
+      follow(reader)
     }
-    entry.waiters[chunk, default: []].append(done)
-    demand(entry, chunk)
   }
 
   // MARK: - Loopback HTTP
@@ -499,22 +566,20 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     }
     let rangeLine = lines.dropFirst().first { $0.lowercased().hasPrefix("range:") }
     let range = rangeLine.flatMap(Self.parseRange)
-    entry.serving += 1
     entry.lastUsed = Date()
-    var finished = false
-    let finish = { [weak self] in
-      guard !finished else { return }
-      finished = true
-      entry.serving -= 1
-      self?.readAhead(entry)
-    }
-    connection.stateUpdateHandler = { state in
+    lastSerial += 1
+    let reader = Reader(entry: entry, serial: lastSerial, chunk: (range?.start ?? 0) / Self.chunkSize)
+    readers[reader.serial] = reader
+    connection.stateUpdateHandler = { [weak self] state in
       switch state {
-      case .failed, .cancelled: finish()
+      case .failed, .cancelled:
+        reader.waiting = nil
+        self?.readers[reader.serial] = nil
+        self?.pump()
       default: break
       }
     }
-    let firstChunk = (range?.start ?? 0) / Self.chunkSize
+    cancelOnHangUp(connection)
     let begin = { [weak self] in
       guard let self, let size = entry.size else { return connection.cancel() }
       var start = range?.start ?? 0
@@ -538,28 +603,36 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       let head = Self.head(status: range != nil ? "206 Partial Content" : "200 OK", headers: headers)
       connection.send(content: head, completion: .contentProcessed { error in
         guard error == nil, parts[0] == "GET" else { return connection.cancel() }
-        self.sendBody(connection, entry: entry, position: start, end: end)
+        self.sendBody(connection, reader: reader, position: start, end: end)
       })
     }
     if entry.size != nil, range?.suffix == nil {
       begin()
     } else {
-      whenAvailable(entry, firstChunk) { ok in ok ? begin() : connection.cancel() }
+      whenAvailable(reader, reader.chunk) { ok in ok ? begin() : connection.cancel() }
     }
   }
 
-  private func sendBody(_ connection: NWConnection, entry: Entry, position: Int, end: Int) {
+  /// A player that seeks hangs up while its old request still waits for bytes; only a pending receive tells.
+  private func cancelOnHangUp(_ connection: NWConnection) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] _, _, complete, error in
+      if complete || error != nil { connection.cancel() } else { self?.cancelOnHangUp(connection) }
+    }
+  }
+
+  private func sendBody(_ connection: NWConnection, reader: Reader, position: Int, end: Int) {
+    let entry = reader.entry
     let chunk = position / Self.chunkSize
-    whenAvailable(entry, chunk) { [weak self] ok in
+    whenAvailable(reader, chunk) { [weak self] ok in
       guard let self else { return }
       guard ok, let size = entry.size else { return connection.cancel() }
       let stop = min(end + 1, (chunk + 1) * Self.chunkSize, size)
       guard let data = self.read(entry, offset: position, length: stop - position), !data.isEmpty else {
         return connection.cancel()
       }
-      entry.playhead = chunk
       entry.lastUsed = Date()
-      self.readAhead(entry)
+      self.follow(reader)
+      reader.sent += 1
       let next = position + data.count
       connection.send(content: data, completion: .contentProcessed { error in
         if error != nil { return connection.cancel() }
@@ -568,7 +641,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
             connection.cancel()
           })
         } else {
-          self.sendBody(connection, entry: entry, position: next, end: end)
+          self.sendBody(connection, reader: reader, position: next, end: end)
         }
       })
     }
