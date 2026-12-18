@@ -75,10 +75,10 @@ export function floatingPlayerSize(aspect: number | null): FloatingSize {
 
 /** The least a finger is given to hit, in points. */
 const TARGET = 44;
-/** ShuttleCenterRow: its full size, and compact with and without the skip buttons. */
+/** ShuttleCenterRow: its full size, compact, and compact with the skips under play/pause. */
 const ROW = { width: 224, height: 64 };
 const COMPACT_ROW = { width: 148, height: TARGET };
-const TIME_MIN_WIDTH = 150;
+const STACKED_ROW = { width: 96, height: 96 };
 /** Clear of the picture's sides, so the seek line's knob shows whole at both ends. */
 const SEEK_INSET = 12;
 
@@ -89,15 +89,14 @@ export interface FloatingControlsFit {
   readonly fullscreen: Box;
   readonly close: Box;
   readonly row: Box;
-  readonly compact: boolean;
-  readonly skips: boolean;
+  readonly arrangement: "full" | "compact" | "stacked" | "playOnly";
   readonly seek: Box;
   readonly time: boolean;
 }
 
 /**
  * Where the controls go over a picture of `size`: full screen and close in the top corners, play/pause and the skips in
- * the middle, the seek line along the foot. What doesn't fit goes, the time first, then the skips.
+ * the middle, the seek line along the foot. A strip too low for that loses the time and the skips.
  */
 export function floatingControlsFit(size: FloatingSize): FloatingControlsFit {
   const { width, height } = size;
@@ -111,15 +110,18 @@ export function floatingControlsFit(size: FloatingSize): FloatingControlsFit {
       row: target(TARGET, y),
       seek: { ...target(seekLeft, y), width: width - TARGET - SEEK_INSET - seekLeft },
       close: target(width - TARGET, y),
-      compact: true,
-      skips: false,
+      arrangement: "playOnly",
       time: false,
     };
   }
   const foot = height - TARGET;
-  const compact = width < ROW.width || foot - TARGET < ROW.height;
-  const skips = width >= COMPACT_ROW.width;
-  const row = compact ? { ...COMPACT_ROW, width: skips ? COMPACT_ROW.width : TARGET } : ROW;
+  const arrangement =
+    width < COMPACT_ROW.width
+      ? "stacked"
+      : width < ROW.width || foot - TARGET < ROW.height
+        ? "compact"
+        : "full";
+  const row = { full: ROW, compact: COMPACT_ROW, stacked: STACKED_ROW }[arrangement];
   return {
     fullscreen: target(0, 0),
     close: target(width - TARGET, 0),
@@ -129,10 +131,9 @@ export function floatingControlsFit(size: FloatingSize): FloatingControlsFit {
       x: (width - row.width) / 2,
       y: Math.min((height - row.height) / 2, foot - row.height),
     },
-    compact,
-    skips,
+    arrangement,
     seek: { x: SEEK_INSET, y: foot, width: width - 2 * SEEK_INSET, height: TARGET },
-    time: skips && width >= TIME_MIN_WIDTH,
+    time: true,
   };
 }
 

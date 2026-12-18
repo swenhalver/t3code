@@ -13,6 +13,7 @@ import {
 import { SymbolView, type AppSymbolName, type SFSymbol } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { BackGestureBlocker } from "../../native/BackGestureBlocker";
+import type { FloatingControlsFit } from "./floatingPlayerGeometry";
 import { normalizeShuttleSkip } from "./shuttleSettings";
 
 /** The Shuttle player's speeds, as on the desktop. */
@@ -427,60 +428,76 @@ export function SkipIcon(props: {
   );
 }
 
-/** The centre row over the picture: back, play/pause and forward, on round shades. Compact: 44 pt discs, for the small player. */
+/**
+ * The centre row over the picture: back, play/pause and forward, on round shades. The small player's arrangements have
+ * 44 pt discs; stacked puts the skips under play/pause.
+ */
 export function ShuttleCenterRow(props: {
   readonly playing: boolean;
   readonly buffering: boolean;
   readonly skip: number;
-  readonly compact?: boolean;
-  /** False where only play/pause fits. */
-  readonly skips?: boolean;
+  readonly arrangement?: FloatingControlsFit["arrangement"];
   readonly onPlayPause: () => void;
   readonly onSkip: (direction: -1 | 1) => void;
 }) {
   const gt = useGT();
-  const { compact = false, skips = true } = props;
+  const { arrangement = "full" } = props;
+  const compact = arrangement !== "full";
   const shade = "rgba(16,18,22,0.6)";
   const disc = "items-center justify-center rounded-full active:opacity-70";
   const skipDisc = `${compact ? "size-[44px]" : "size-[52px]"} ${disc}`;
   const glyph = compact ? 20 : 28;
-  const skipButton = (direction: -1 | 1, label: string) =>
-    skips ? (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        onPress={() => props.onSkip(direction)}
-        className={skipDisc}
-        style={{ backgroundColor: shade }}
-      >
-        <SkipIcon direction={direction} seconds={props.skip} size={glyph} />
-      </Pressable>
-    ) : null;
-  return (
-    <View
-      pointerEvents="box-none"
-      className={`flex-row items-center ${compact ? "gap-[8px]" : "gap-7"}`}
+  const skipButton = (direction: -1 | 1, label: string) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={() => props.onSkip(direction)}
+      className={skipDisc}
+      style={{ backgroundColor: shade }}
     >
-      {skipButton(-1, gt`Back ${{ seconds: props.skip }} seconds`)}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={props.playing ? gt`Pause` : gt`Play`}
-        onPress={props.onPlayPause}
-        className={`${compact ? "size-[44px]" : "size-16"} ${disc}`}
-        style={{ backgroundColor: shade }}
-      >
-        {props.buffering ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <SymbolView
-            name={symbol(props.playing ? "pause.fill" : "play.fill")}
-            size={glyph}
-            tintColorClassName="accent-white"
-            type="monochrome"
-          />
-        )}
-      </Pressable>
-      {skipButton(1, gt`Forward ${{ seconds: props.skip }} seconds`)}
+      <SkipIcon direction={direction} seconds={props.skip} size={glyph} />
+    </Pressable>
+  );
+  const back = skipButton(-1, gt`Back ${{ seconds: props.skip }} seconds`);
+  const forward = skipButton(1, gt`Forward ${{ seconds: props.skip }} seconds`);
+  const play = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.playing ? gt`Pause` : gt`Play`}
+      onPress={props.onPlayPause}
+      className={`${compact ? "size-[44px]" : "size-16"} ${disc}`}
+      style={{ backgroundColor: shade }}
+    >
+      {props.buffering ? (
+        <ActivityIndicator color="#ffffff" />
+      ) : (
+        <SymbolView
+          name={symbol(props.playing ? "pause.fill" : "play.fill")}
+          size={glyph}
+          tintColorClassName="accent-white"
+          type="monochrome"
+        />
+      )}
+    </Pressable>
+  );
+  const gap = compact ? "gap-[8px]" : "gap-7";
+  if (arrangement === "playOnly") return play;
+  if (arrangement === "stacked") {
+    return (
+      <View pointerEvents="box-none" className={`items-center ${gap}`}>
+        {play}
+        <View pointerEvents="box-none" className={`flex-row ${gap}`}>
+          {back}
+          {forward}
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View pointerEvents="box-none" className={`flex-row items-center ${gap}`}>
+      {back}
+      {play}
+      {forward}
     </View>
   );
 }

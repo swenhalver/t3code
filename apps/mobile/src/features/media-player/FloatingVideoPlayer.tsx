@@ -63,8 +63,9 @@ const STILL = { x: 0, y: 0 };
 
 /**
  * The current video floating over the app on iPad, as in YouTube: a live picture that is dragged between the window's
- * corners, with playback controls that a tap shows and hides. Mounted once above every screen, so moving about the app neither restarts it
- * nor moves it; full screen and sheets cover it. Audio, iPhone and narrow windows keep the now-playing pill.
+ * corners, with playback controls that a tap shows and hides. Mounted once above every screen, so moving about the app
+ * neither restarts it nor moves it; full screen and sheets cover it. Audio, iPhone and narrow windows keep the
+ * now-playing pill.
  */
 export function FloatingVideoPlayer() {
   const item = useNowPlaying();

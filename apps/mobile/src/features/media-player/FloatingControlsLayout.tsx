@@ -45,19 +45,11 @@ export function FloatingControlsLayout(props: {
         <View collapsable={false} className="flex-1 overflow-hidden rounded-[6px]">
           {props.picture}
           {props.buffering && !shown ? (
-            <View
-              pointerEvents="none"
-              className="absolute items-center justify-center"
-              style={place(fit.row)}
-            >
+            <View pointerEvents="none" className="absolute items-center" style={place(fit.row)}>
               <View
-                className="items-center justify-center rounded-full"
-                // The size of the play button that takes its place.
-                style={{
-                  width: fit.row.height,
-                  height: fit.row.height,
-                  backgroundColor: "rgba(16,18,22,0.6)",
-                }}
+                // The size and place of the play button that takes over from it.
+                className={`items-center justify-center rounded-full ${fit.arrangement === "full" ? "size-16" : "size-[44px]"}`}
+                style={{ backgroundColor: "rgba(16,18,22,0.6)" }}
               >
                 <ActivityIndicator color="#ffffff" />
               </View>
@@ -99,8 +91,7 @@ export function FloatingControlsLayout(props: {
                 playing={props.playing}
                 buffering={props.buffering}
                 skip={props.skip}
-                compact={fit.compact}
-                skips={fit.skips}
+                arrangement={fit.arrangement}
                 onPlayPause={props.onPlayPause}
                 onSkip={props.onSkip}
               />

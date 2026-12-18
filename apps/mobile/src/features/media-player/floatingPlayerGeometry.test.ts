@@ -53,17 +53,10 @@ describe("floating player geometry", () => {
         }
       }
     }
-    // The time goes first, then the skips.
-    expect(floatingControlsFit({ width: 160, height: 284 })).toMatchObject({
-      skips: true,
-      time: true,
-    });
-    expect(floatingControlsFit({ width: 148, height: 284 })).toMatchObject({
-      skips: true,
-      time: false,
-    });
-    expect(floatingControlsFit({ width: 120, height: 284 })).toMatchObject({
-      skips: false,
+    // A phone's screen recording is too narrow for three buttons side by side.
+    expect(floatingControlsFit({ width: 131, height: 284 }).arrangement).toBe("stacked");
+    expect(floatingControlsFit({ width: 378, height: 80 })).toMatchObject({
+      arrangement: "playOnly",
       time: false,
     });
   });
