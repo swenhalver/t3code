@@ -18,6 +18,9 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private static let aheadRun = 8
   /// Fetched alone after a jump, so the picture is not sharing the link with bytes nobody waits for yet.
   private static let runway = 8
+  /// After a seek: about what AVPlayer wants before it plays on, in parallel because a relay can limit each request.
+  private static let seekRunway = 12
+  private static let seekRun = 4
   /// A new request this close past the last one carries on from it; farther away it is a jump.
   private static let near = 16
   private static let requestTimeout: TimeInterval = 10
@@ -85,6 +88,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var position: Int
     /// The newest reader here; an older one elsewhere is from before the jump.
     var serial: Int
+    /// The player sought here.
+    let sought: Bool
     var readAt = Date()
 
     func holds(_ other: Entry, _ chunk: Int) -> Bool {
@@ -118,6 +123,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private var readers: [Int: Reader] = [:]
   private var lastSerial = 0
   private var spot: Spot?
+  private var seeking = false
   private var prefetching: [Entry] = []
   private let directory: URL
   private lazy var session: URLSession = {
@@ -163,6 +169,11 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       guard let entry = found else { return nil }
       return Self.address(entry, port: port)
     }
+  }
+
+  /// The engine starts a seek, or it landed: until then a new reader elsewhere in the file is at the new spot.
+  func seek(pending: Bool) {
+    queue.async { self.seeking = pending }
   }
 
   private static func address(_ entry: Entry, port: UInt16) -> String {
@@ -287,9 +298,12 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   /// Worked out afresh each time from what the readers need now, so nothing queued for an old spot is left to run.
   private func nextJob() -> Job? {
     if let spot {
-      let runway = spot.start..<min(spot.start + Self.runway, spot.entry.chunkCount ?? Int.max)
-      if let chunk = runway.first(where: { !spot.entry.have.contains($0) }) {
-        return job(spot.entry, from: chunk, run: runway.upperBound - chunk, .demand)
+      let length = spot.sought ? Self.seekRunway : Self.runway
+      let runway = spot.start..<min(spot.start + length, spot.entry.chunkCount ?? Int.max)
+      if !runway.allSatisfy(spot.entry.have.contains) {
+        guard let chunk = runway.first(where: { isFree(spot.entry, $0) }) else { return nil }
+        let left = runway.upperBound - chunk
+        return job(spot.entry, from: chunk, run: spot.sought ? min(Self.seekRun, left) : left, .demand)
       }
     }
     let running = Dictionary(grouping: transfers.values, by: \.job.priority).mapValues(\.count)
@@ -330,10 +344,12 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   }
 
   private func pump() {
-    // Nobody reads at the spot any more, but someone waits elsewhere: that is where the film plays.
-    if let spot, spot.readAt.timeIntervalSinceNow < -1,
-       !readers.values.contains(where: { spot.holds($0.entry, $0.chunk) }),
-       let reader = readers.values.filter({ $0.waiting != nil }).max(by: { $0.serial < $1.serial }) {
+    // Nobody reads at the spot any more, but someone waits elsewhere. The same film waits a moment: between the pieces
+    // it asks for after a seek back, its reader from before the seek is still there.
+    if let spot, !isRead(spot),
+       let reader = readers.values.filter({
+         $0.waiting != nil && ($0.entry !== spot.entry || spot.readAt.timeIntervalSinceNow < -1)
+       }).max(by: { $0.serial < $1.serial }) {
       jump(reader)
     }
     while let job = nextJob() { start(job) }
@@ -341,7 +357,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
 
   /// Moves the spot to `reader` and gives it the link: everything else stops, unless it is about to reach it.
   private func jump(_ reader: Reader) {
-    spot = Spot(entry: reader.entry, start: reader.chunk, position: reader.chunk, serial: reader.serial)
+    spot = Spot(entry: reader.entry, start: reader.chunk, position: reader.chunk, serial: reader.serial, sought: seeking)
+    seeking = false
     for transfer in transfers.values {
       let arriving = transfer.offset / Self.chunkSize
       if transfer.job.entry === reader.entry, transfer.job.chunks.contains(reader.chunk), arriving >= reader.chunk - 2 {
@@ -357,14 +374,26 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     transfer.task.cancel()
   }
 
-  /// `reader` is at its `chunk`. A newer reader somewhere else is a seek, unless it only picks up a cached piece.
+  private func isRead(_ spot: Spot) -> Bool {
+    readers.values.contains { spot.holds($0.entry, $0.chunk) }
+  }
+
+  /// A newer reader somewhere else is at a new spot, unless it only picks up a cached piece. Once the player has sought
+  /// in a file only its next seek moves the spot: AVPlayer also goes back to fill the gap it left before the seek, with
+  /// requests that look the same.
+  private func isJump(_ reader: Reader) -> Bool {
+    guard let spot else { return true }
+    guard reader.serial > spot.serial, reader.waiting != nil || reader.sent >= 2 else { return false }
+    return reader.entry !== spot.entry || seeking || !spot.sought
+  }
+
   private func follow(_ reader: Reader) {
     if var here = spot, here.holds(reader.entry, reader.chunk) {
       here.position = max(here.position, reader.chunk)
       here.serial = max(here.serial, reader.serial)
       here.readAt = Date()
       spot = here
-    } else if reader.serial > spot?.serial ?? 0, reader.waiting != nil || reader.sent >= 2 {
+    } else if isJump(reader) {
       jump(reader)
     }
     pump()
@@ -446,15 +475,19 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     case 200:
       transfer.begin = 0
       if let size = Self.saneSize(Int(http.expectedContentLength)) { entry.size = size }
-    case 408, 425, 429, 500...:
-      return completionHandler(.cancel)
     default:
-      return reject()
+      transfer.rejected = !Self.mayPass(http.statusCode)
+      return completionHandler(.cancel)
     }
     if let type = http.value(forHTTPHeaderField: "Content-Type") { entry.contentType = type }
     transfer.offset = transfer.begin
     transfer.ok = entry.size != nil
     if transfer.ok { completionHandler(.allow) } else { reject() }
+  }
+
+  /// An answer worth asking again for: the server or a relay on the way is busy or down for now.
+  private static func mayPass(_ status: Int) -> Bool {
+    status >= 500 || [408, 425, 429].contains(status)
   }
 
   /// Bytes are stored as they arrive and each finished chunk is handed to whoever waits for it, so playback never

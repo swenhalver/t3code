@@ -279,13 +279,17 @@ final class T3ShuttleEngine: NSObject {
       pendingStart?.t = target
       return changed()
     }
+    T3MediaProxy.shared.seek(pending: true)
     let generation = generation
     player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { done in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           let engine = T3ShuttleEngine.shared
           guard engine.generation == generation, done || engine.seekTarget == target else { return }
-          if engine.seekTarget == target { engine.seekTarget = nil }
+          if engine.seekTarget == target {
+            engine.seekTarget = nil
+            T3MediaProxy.shared.seek(pending: false)
+          }
           engine.changed()
         }
       }
