@@ -253,6 +253,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const startable = !fullscreen && live === null;
   // Audio has no picture to tap them back on.
   const controlsUp = shown || !video || startable;
+  const buffering = live?.buffering === true && playing;
   const arm = useEffectEvent(() => {
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = null;
@@ -466,11 +467,11 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     >
       {surface}
       <View className="absolute inset-0 items-center justify-center" {...picture.panHandlers}>
-        {/* Sideways an open panel covers the middle of the picture. */}
-        {controlsUp && !(overlay !== null && panelOpen) ? (
+        {/* Sideways an open panel covers the middle of the picture. A still picture keeps its spinner. */}
+        {(controlsUp || buffering) && !(overlay !== null && panelOpen) ? (
           <ShuttleCenterRow
             playing={playing}
-            buffering={live?.buffering === true && playing}
+            buffering={buffering}
             skip={skip}
             onPlayPause={() => {
               wake();
