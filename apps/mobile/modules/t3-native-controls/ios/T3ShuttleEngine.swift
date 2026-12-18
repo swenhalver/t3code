@@ -400,6 +400,7 @@ final class T3ShuttleEngine: NSObject {
     ended = false
     failed = false
     unreachable = false
+    if seekTarget != nil { T3MediaProxy.shared.seek(pending: false) }
     seekTarget = nil
     pendingStart = nil
     resumeAfterInterruption = false
