@@ -214,11 +214,11 @@ function PictureButton(props: {
       accessibilityRole="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      className="absolute top-0.5 size-11 items-center justify-center active:opacity-70"
+      className="absolute top-[2px] size-[44px] items-center justify-center active:opacity-70"
       style={props.side === "left" ? { left: 1 } : { right: 1 }}
     >
       <View
-        className="size-9 items-center justify-center rounded-full"
+        className="size-[36px] items-center justify-center rounded-full"
         style={{ backgroundColor: "rgba(40,40,40,0.82)" }}
       >
         {props.children}
