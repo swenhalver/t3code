@@ -238,19 +238,20 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const fullscreen = props.fullscreen === true;
   const overlay = props.overlay ?? null;
 
-  // Controls: the centre row (and in full screen the deck) hide while playing, 2.5 s after the last touch. Full
-  // screen also hides them on a tap, even while paused; a pause from elsewhere brings them back.
+  // Controls: the centre row (and in full screen the deck) hide on a tap, or while playing 2.5 s after the last touch.
+  // A pause brings them back.
   const [shown, setShown] = useState(true);
   const [panel, setPanel] = useState<ShuttlePanel | null>(null);
   const panelOpen = panel !== null;
   const [wasPlaying, setWasPlaying] = useState(playing);
   if (wasPlaying !== playing) {
     setWasPlaying(playing);
-    if (fullscreen && !playing) setShown(true);
+    if (!playing) setShown(true);
   }
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startable = !fullscreen && live === null;
   // Audio has no picture to tap them back on.
-  const controlsUp = shown || !video || (!fullscreen && (!playing || panelOpen));
+  const controlsUp = shown || !video || startable;
   const arm = useEffectEvent(() => {
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = null;
@@ -266,7 +267,8 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = null;
     setShown(false);
-    setPanel(null);
+    // Inline the deck stays, and the panel with it.
+    if (fullscreen) setPanel(null);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the controls' idle timer while the film plays
   useEffect(() => {
@@ -306,24 +308,26 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     note(formatSpeed(rate));
   };
 
-  // Taps on the picture follow pictureTap. Inline, a tap while the controls are hidden only brings them back. In full
-  // screen a swipe down leaves it.
+  // Taps on the picture follow pictureTap. In full screen a swipe down leaves it.
   const [drag] = useState(() => new Animated.Value(0));
   const lastTap = useRef<PictureTap | null>(null);
   const pictureWidth = useRef(0);
   const gesture = useRef({ controlsUp: true, swiping: false });
   const onTap = useEffectEvent((x: number) => {
-    if (!fullscreen && !gesture.current.controlsUp) return;
     const tap = pictureTap({
-      fullscreen,
+      startable,
       fraction: pictureWidth.current > 0 ? x / pictureWidth.current : 0.5,
       now: Date.now(),
       last: lastTap.current,
     });
     lastTap.current = tap.last;
-    if (tap.toggle === "playback") playPause();
-    else if (gesture.current.controlsUp) hideControls();
-    else wake();
+    if (tap.action === "start") {
+      wake();
+      playPause();
+    } else if (tap.action === "controls") {
+      if (gesture.current.controlsUp) hideControls();
+      else wake();
+    }
     if (tap.skip !== 0) skipBy(tap.skip);
   });
   const onSwipe = useEffectEvent((dy: number, done: boolean) => {
@@ -336,7 +340,6 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   });
   const onTouch = useEffectEvent(() => {
     gesture.current = { controlsUp, swiping: false };
-    if (!fullscreen) wake();
   });
   const onMove = useEffectEvent((dx: number, dy: number) => {
     if (!fullscreen) return;
