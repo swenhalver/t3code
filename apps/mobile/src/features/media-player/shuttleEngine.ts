@@ -211,9 +211,14 @@ export function subscribeShuttleEngine(listener: () => void) {
   };
 }
 
-/** The engine's state while `key` is its item; null otherwise (and for no key). */
-export function useShuttleEngine(key: string | null): ShuttleEngineState | null {
-  return useSyncExternalStore(subscribeShuttleEngine, () =>
+const followNothing = () => () => {};
+
+/**
+ * The engine's state while `key` is its item; null otherwise (and for no key). With `follow` false it stays as last
+ * rendered instead of rendering on every tick of the clock.
+ */
+export function useShuttleEngine(key: string | null, follow = true): ShuttleEngineState | null {
+  return useSyncExternalStore(follow ? subscribeShuttleEngine : followNothing, () =>
     key !== null && state?.key === key ? state : null,
   );
 }

@@ -1,8 +1,8 @@
 import { NavigationContainerRefContext } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AccessibilityInfo, Pressable, View } from "react-native";
+import { usePanGesture } from "react-native-gesture-handler";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
   cancelAnimation,
@@ -18,8 +18,9 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
 import { rootNavigationRef } from "../../lib/rootNavigation";
+import { FloatingControlsLayout } from "./FloatingControlsLayout";
 import {
   cornerAfterRelease,
   cornerPosition,
@@ -43,9 +44,14 @@ import {
   useNowPlayingAspect,
   useNowPlayingIsBuffering,
   useNowPlayingIsPlaying,
+  useNowPlayingProgress,
   type NowPlayingItem,
 } from "./nowPlaying";
+import { FLOATING, SeekBar, shuttleClock } from "./ShuttleDeck";
+import { command } from "./shuttleEngine";
+import { useShuttleSkip } from "./shuttleSettings";
 import { ShuttleVideo } from "./ShuttleVideoView";
+import { useIdleControls } from "./useIdleControls";
 
 const SPRING = { stiffness: 260, damping: 27, mass: 1, reduceMotion: ReduceMotion.System } as const;
 const FADE = { duration: 160, reduceMotion: ReduceMotion.System } as const;
@@ -56,8 +62,8 @@ const AFTER_FULLSCREEN_DELAY_MS = 650;
 const STILL = { x: 0, y: 0 };
 
 /**
- * The current video floating over the app on iPad, as in YouTube: a live picture with play/pause and close that is
- * dragged between the window's corners. Mounted once above every screen, so moving about the app neither restarts it
+ * The current video floating over the app on iPad, as in YouTube: a live picture that is dragged between the window's
+ * corners, with playback controls that a tap shows and hides. Mounted once above every screen, so moving about the app neither restarts it
  * nor moves it; full screen and sheets cover it. Audio, iPhone and narrow windows keep the now-playing pill.
  */
 export function FloatingVideoPlayer() {
@@ -109,7 +115,17 @@ function FloatingPicture(props: {
   const gt = useGT();
   const playing = useNowPlayingIsPlaying();
   const buffering = useNowPlayingIsBuffering();
-  const aspect = useNowPlayingAspect();
+  const size = floatingPlayerSize(useNowPlayingAspect());
+  const skip = useShuttleSkip();
+  const [scrubbing, setScrubbing] = useState(false);
+  const controls = useIdleControls({
+    file: item.key,
+    playing,
+    held: scrubbing,
+    initially: false,
+  });
+  // VoiceOver can't tap the picture to bring them back, so they never leave under it.
+  const controlsShown = useScreenReader() || controls.shown;
   const insets = useSafeAreaInsets();
   const surroundings = useSyncExternalStore(
     subscribeFloatingPlayerSurroundings,
@@ -121,7 +137,7 @@ function FloatingPicture(props: {
     geometry: {
       window,
       insets,
-      size: floatingPlayerSize(aspect),
+      size,
       obstacles: surroundings.obstacles,
     },
     corner,
@@ -144,93 +160,121 @@ function FloatingPicture(props: {
   };
   if (ShuttleVideo === null) return null;
   return (
-    <GestureDetector gesture={placement.gesture}>
-      <Animated.View
-        collapsable={false}
-        pointerEvents={shown ? "auto" : "none"}
-        accessibilityElementsHidden={!shown}
-        className="absolute top-0 left-0 rounded-[6px] bg-black"
-        style={[{ boxShadow: "0 4px 18px rgba(0,0,0,0.35)" }, placement.style, fade]}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
-          accessibilityActions={FLOATING_CORNERS.filter((name) => name !== corner).map((name) => ({
-            name,
-            label: cornerLabels[name],
-          }))}
-          onAccessibilityAction={({ nativeEvent }) => {
-            const next = FLOATING_CORNERS.find((name) => name === nativeEvent.actionName);
-            if (next !== undefined) placement.moveTo(next);
-          }}
-          onPress={props.onOpen}
-          className="flex-1 overflow-hidden rounded-[6px]"
-        >
-          <ShuttleVideo
-            playerKey={item.key}
-            source=""
-            posterTime={0}
-            inverted={false}
-            style={{ flex: 1 }}
-          />
-        </Pressable>
-        <PictureButton
-          side="left"
-          label={playing ? gt`Pause` : gt`Play`}
-          onPress={toggleNowPlaying}
-        >
-          {buffering ? (
-            <ActivityIndicator color="#ffffff" />
-          ) : (
-            <SymbolView
-              name={playing ? "pause.fill" : "play.fill"}
-              size={17}
-              tintColor="#ffffff"
-              type="monochrome"
+    <Animated.View
+      pointerEvents={shown ? "box-none" : "none"}
+      accessibilityElementsHidden={!shown}
+      className="absolute top-0 left-0 rounded-[6px] bg-black"
+      style={[{ boxShadow: "0 4px 18px rgba(0,0,0,0.35)" }, placement.style, fade]}
+    >
+      <FloatingControlsLayout
+        size={size}
+        shown={controlsShown}
+        playing={playing}
+        buffering={buffering}
+        skip={skip}
+        drag={placement.gesture}
+        picture={
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
+            // Without this VoiceOver would touch the middle of the picture, where play/pause is.
+            onAccessibilityTap={props.onOpen}
+            accessibilityActions={FLOATING_CORNERS.filter((name) => name !== corner).map(
+              (name) => ({ name, label: cornerLabels[name] }),
+            )}
+            onAccessibilityAction={({ nativeEvent }) => {
+              const next = FLOATING_CORNERS.find((name) => name === nativeEvent.actionName);
+              if (next !== undefined) placement.moveTo(next);
+            }}
+            onPress={controls.shown ? controls.hide : controls.wake}
+            className="flex-1"
+          >
+            <ShuttleVideo
+              playerKey={item.key}
+              source=""
+              posterTime={0}
+              inverted={false}
+              style={{ flex: 1 }}
             />
-          )}
-        </PictureButton>
-        <PictureButton
-          side="right"
-          label={gt`Close player`}
-          onPress={() => closeNowPlaying(item.key)}
-        >
-          <SymbolView
-            name="xmark"
-            size={15}
-            weight="semibold"
-            tintColor="#ffffff"
-            type="monochrome"
+          </Pressable>
+        }
+        renderSeek={({ time }) => (
+          <FloatingSeek
+            follow={controlsShown && shown}
+            time={time}
+            onScrub={setScrubbing}
+            onSeek={(t) => {
+              controls.wake();
+              command(item.key, "seek", t);
+            }}
           />
-        </PictureButton>
-      </Animated.View>
-    </GestureDetector>
+        )}
+        onPlayPause={() => {
+          controls.wake();
+          toggleNowPlaying();
+        }}
+        onSkip={(direction) => {
+          controls.wake();
+          command(item.key, "skip", direction * skip);
+        }}
+        onFullscreen={props.onOpen}
+        onClose={() => closeNowPlaying(item.key)}
+      />
+    </Animated.View>
   );
 }
 
-/** A 36 pt dark disc in one of the picture's top corners, with a 44 pt target. */
-function PictureButton(props: {
-  readonly side: "left" | "right";
-  readonly label: string;
-  readonly onPress: () => void;
-  readonly children: ReactNode;
+/** The seek line with its time: the only part that renders as the film plays, and only while it shows. */
+function FloatingSeek(props: {
+  readonly follow: boolean;
+  readonly time: boolean;
+  readonly onSeek: (t: number) => void;
+  readonly onScrub: (scrubbing: boolean) => void;
 }) {
+  const progress = useNowPlayingProgress(props.follow);
+  const [scrub, setScrub] = useState<number | null>(null);
+  const d = progress.d ?? 0;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={props.label}
-      onPress={props.onPress}
-      className="absolute top-[2px] size-[44px] items-center justify-center active:opacity-70"
-      style={props.side === "left" ? { left: 1 } : { right: 1 }}
-    >
-      <View
-        className="size-[36px] items-center justify-center rounded-full"
-        style={{ backgroundColor: "rgba(40,40,40,0.82)" }}
-      >
-        {props.children}
-      </View>
-    </Pressable>
+    <>
+      <SeekBar
+        t={progress.t}
+        d={d}
+        tone={FLOATING}
+        frame={props.time ? "h-[44px] justify-end pb-[12px]" : "h-[44px] justify-center"}
+        onSeek={props.onSeek}
+        onScrub={(t) => {
+          setScrub(t);
+          props.onScrub(t !== null);
+        }}
+      />
+      {props.time ? (
+        <View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          className="absolute top-[4px] left-0"
+        >
+          <Text
+            className="font-t3-medium text-[11px] leading-[14px] tabular-nums text-white"
+            maxFontSizeMultiplier={1}
+            numberOfLines={1}
+          >
+            {`${shuttleClock(scrub ?? progress.t)} / ${shuttleClock(d)}`}
+          </Text>
+        </View>
+      ) : null}
+    </>
   );
+}
+
+function useScreenReader() {
+  const [on, setOn] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows VoiceOver being turned on and off
+  useEffect(() => {
+    const subscription = AccessibilityInfo.addEventListener("screenReaderChanged", setOn);
+    void AccessibilityInfo.isScreenReaderEnabled().then(setOn);
+    return () => subscription.remove();
+  }, []);
+  return on;
 }
 
 /**

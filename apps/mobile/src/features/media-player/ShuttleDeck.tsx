@@ -59,7 +59,7 @@ const THEMED: ShuttleTone = {
   border: "border-border",
 };
 
-const FLOATING: ShuttleTone = {
+export const FLOATING: ShuttleTone = {
   text: "text-white",
   muted: "text-white/75",
   tint: "accent-white",
@@ -109,11 +109,13 @@ function DeckButton(props: {
   );
 }
 
-function SeekBar(props: {
+/** The seek line. It takes every touch in its frame, so a drag along it only ever seeks. */
+export function SeekBar(props: {
   readonly t: number;
   readonly d: number;
   readonly tone: ShuttleTone;
-  readonly floating: boolean;
+  /** Classes for the touch area: its height, and where the line sits in it. */
+  readonly frame: string;
   readonly onSeek: (t: number) => void;
   readonly onScrub: (t: number | null) => void;
 }) {
@@ -155,7 +157,7 @@ function SeekBar(props: {
         onLayout={(event: LayoutChangeEvent) => {
           width.current = event.nativeEvent.layout.width;
         }}
-        className={`h-[34px] ${props.floating ? "justify-end pb-[9px]" : "justify-center"}`}
+        className={props.frame}
         {...responder.panHandlers}
       >
         <View pointerEvents="none" className={`h-1 rounded-full ${props.tone.track}`}>
@@ -299,7 +301,7 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
         t={props.t}
         d={props.d}
         tone={tone}
-        floating={props.floating}
+        frame={props.floating ? "h-[34px] justify-end pb-[9px]" : "h-[34px] justify-center"}
         onSeek={props.onSeek}
         onScrub={(t) => {
           setScrub(t);
@@ -425,32 +427,46 @@ export function SkipIcon(props: {
   );
 }
 
-/** The centre row over the picture: back, play/pause and forward, on round shades. */
+/** The centre row over the picture: back, play/pause and forward, on round shades. Compact: 44 pt discs, for the small player. */
 export function ShuttleCenterRow(props: {
   readonly playing: boolean;
   readonly buffering: boolean;
   readonly skip: number;
+  readonly compact?: boolean;
+  /** False where only play/pause fits. */
+  readonly skips?: boolean;
   readonly onPlayPause: () => void;
   readonly onSkip: (direction: -1 | 1) => void;
 }) {
   const gt = useGT();
+  const { compact = false, skips = true } = props;
   const shade = "rgba(16,18,22,0.6)";
-  return (
-    <View pointerEvents="box-none" className="flex-row items-center gap-7">
+  const disc = "items-center justify-center rounded-full active:opacity-70";
+  const skipDisc = `${compact ? "size-[44px]" : "size-[52px]"} ${disc}`;
+  const glyph = compact ? 20 : 28;
+  const skipButton = (direction: -1 | 1, label: string) =>
+    skips ? (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt`Back ${{ seconds: props.skip }} seconds`}
-        onPress={() => props.onSkip(-1)}
-        className="h-[52px] w-[52px] items-center justify-center rounded-full active:opacity-70"
+        accessibilityLabel={label}
+        onPress={() => props.onSkip(direction)}
+        className={skipDisc}
         style={{ backgroundColor: shade }}
       >
-        <SkipIcon direction={-1} seconds={props.skip} size={28} />
+        <SkipIcon direction={direction} seconds={props.skip} size={glyph} />
       </Pressable>
+    ) : null;
+  return (
+    <View
+      pointerEvents="box-none"
+      className={`flex-row items-center ${compact ? "gap-[8px]" : "gap-7"}`}
+    >
+      {skipButton(-1, gt`Back ${{ seconds: props.skip }} seconds`)}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={props.playing ? gt`Pause` : gt`Play`}
         onPress={props.onPlayPause}
-        className="h-16 w-16 items-center justify-center rounded-full active:opacity-70"
+        className={`${compact ? "size-[44px]" : "size-16"} ${disc}`}
         style={{ backgroundColor: shade }}
       >
         {props.buffering ? (
@@ -458,21 +474,13 @@ export function ShuttleCenterRow(props: {
         ) : (
           <SymbolView
             name={symbol(props.playing ? "pause.fill" : "play.fill")}
-            size={28}
+            size={glyph}
             tintColorClassName="accent-white"
             type="monochrome"
           />
         )}
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt`Forward ${{ seconds: props.skip }} seconds`}
-        onPress={() => props.onSkip(1)}
-        className="h-[52px] w-[52px] items-center justify-center rounded-full active:opacity-70"
-        style={{ backgroundColor: shade }}
-      >
-        <SkipIcon direction={1} seconds={props.skip} size={28} />
-      </Pressable>
+      {skipButton(1, gt`Forward ${{ seconds: props.skip }} seconds`)}
     </View>
   );
 }

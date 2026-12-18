@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cornerAfterRelease,
   cornerPosition,
+  floatingControlsFit,
   floatingPlayerFits,
   floatingPlayerSize,
   inlinePlayerOnScreen,
@@ -30,6 +31,41 @@ describe("floating player geometry", () => {
     // Shapes too thin for the two buttons get a box with bars instead.
     expect(floatingPlayerSize(0.2)).toEqual({ width: 120, height: 284 });
     expect(floatingPlayerSize(20)).toEqual({ width: 378, height: 80 });
+  });
+
+  it("gives every control a finger's width of its own, at every shape of picture", () => {
+    for (const aspect of [0.2, 9 / 16, 3 / 4, 1, 4 / 3, 16 / 9, 21 / 9, 2.9, 3.4, 4, 4.5, 20]) {
+      const size = floatingPlayerSize(aspect);
+      const { fullscreen, close, row, seek } = floatingControlsFit(size);
+      const boxes = [fullscreen, close, row, seek];
+      for (const [index, box] of boxes.entries()) {
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+        expect(Math.min(box.x, box.y)).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+        expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+        for (const other of boxes.slice(index + 1)) {
+          const apart =
+            box.x + box.width <= other.x ||
+            other.x + other.width <= box.x ||
+            box.y + box.height <= other.y ||
+            other.y + other.height <= box.y;
+          expect(apart, `${aspect}`).toBe(true);
+        }
+      }
+    }
+    // The time goes first, then the skips.
+    expect(floatingControlsFit({ width: 160, height: 284 })).toMatchObject({
+      skips: true,
+      time: true,
+    });
+    expect(floatingControlsFit({ width: 148, height: 284 })).toMatchObject({
+      skips: true,
+      time: false,
+    });
+    expect(floatingControlsFit({ width: 120, height: 284 })).toMatchObject({
+      skips: false,
+      time: false,
+    });
   });
 
   it("leaves the pill in windows as narrow as a phone", () => {

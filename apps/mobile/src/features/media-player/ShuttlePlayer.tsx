@@ -67,6 +67,7 @@ import { savedShuttlePosition } from "./shuttlePositions";
 import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
 import { ShuttleThreadScopeContext, ThreadMediaMessageContext } from "./shuttleThreadScope";
 import { ShuttleVideo } from "./ShuttleVideoView";
+import { useIdleControls } from "./useIdleControls";
 
 export interface ShuttlePlayerProps {
   /** An http(s) or local file URL the player can stream (see isShuttlePlayableUri). */
@@ -118,8 +119,6 @@ function fragmentStart(uri: string) {
   const match = /#t=(\d+(?:\.\d+)?)/.exec(uri);
   return match?.[1] ? Number(match[1]) : 0;
 }
-
-const IDLE_MS = 2500;
 
 /**
  * The T3 Shuttle Player on the phone: the app's one native player (shuttleEngine, an AVPlayer) with the Shuttle deck
@@ -239,46 +238,20 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const fullscreen = props.fullscreen === true;
   const overlay = props.overlay ?? null;
 
-  // Controls: the centre row (and in full screen the deck) hide on a tap, or while playing 2.5 s after the last touch.
-  // A pause brings them back.
-  const [shown, setShown] = useState(true);
+  // Controls: the centre row (and in full screen the deck) hide and come back as useIdleControls says.
   const [panel, setPanel] = useState<ShuttlePanel | null>(null);
   const panelOpen = panel !== null;
-  const [wasPlaying, setWasPlaying] = useState(playing);
-  if (wasPlaying !== playing) {
-    setWasPlaying(playing);
-    if (!playing) setShown(true);
-  }
-  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controls = useIdleControls({ file: key, playing, held: panelOpen, initially: true });
+  const { wake } = controls;
   const startable = !fullscreen && live === null;
   // Audio has no picture to tap them back on.
-  const controlsUp = shown || !video || startable;
+  const controlsUp = controls.shown || !video || startable;
   const buffering = live?.buffering === true && playing;
-  const arm = useEffectEvent(() => {
-    if (idleTimer.current) clearTimeout(idleTimer.current);
-    idleTimer.current = null;
-    const state = shuttleEngineState();
-    if (!state?.playing || state.key !== key || panelOpen) return;
-    idleTimer.current = setTimeout(() => setShown(false), IDLE_MS);
-  });
-  const wake = () => {
-    setShown(true);
-    arm();
-  };
   const hideControls = () => {
-    if (idleTimer.current) clearTimeout(idleTimer.current);
-    idleTimer.current = null;
-    setShown(false);
+    controls.hide();
     // Inline the deck stays, and the panel with it.
     if (fullscreen) setPanel(null);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the controls' idle timer while the film plays
-  useEffect(() => {
-    if (playing && !panelOpen) arm();
-    return () => {
-      if (idleTimer.current) clearTimeout(idleTimer.current);
-    };
-  }, [playing, panelOpen]);
   const { onControlsChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades the full-screen title bar with the controls
   useEffect(() => {

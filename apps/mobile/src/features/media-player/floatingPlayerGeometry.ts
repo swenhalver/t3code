@@ -73,6 +73,69 @@ export function floatingPlayerSize(aspect: number | null): FloatingSize {
   };
 }
 
+/** The least a finger is given to hit, in points. */
+const TARGET = 44;
+/** ShuttleCenterRow: its full size, and compact with and without the skip buttons. */
+const ROW = { width: 224, height: 64 };
+const COMPACT_ROW = { width: 148, height: TARGET };
+const TIME_MIN_WIDTH = 150;
+/** Clear of the picture's sides, so the seek line's knob shows whole at both ends. */
+const SEEK_INSET = 12;
+
+type Box = FloatingPoint & FloatingSize;
+
+/** Touch areas inside the picture; none overlap. */
+export interface FloatingControlsFit {
+  readonly fullscreen: Box;
+  readonly close: Box;
+  readonly row: Box;
+  readonly compact: boolean;
+  readonly skips: boolean;
+  readonly seek: Box;
+  readonly time: boolean;
+}
+
+/**
+ * Where the controls go over a picture of `size`: full screen and close in the top corners, play/pause and the skips in
+ * the middle, the seek line along the foot. What doesn't fit goes, the time first, then the skips.
+ */
+export function floatingControlsFit(size: FloatingSize): FloatingControlsFit {
+  const { width, height } = size;
+  const target = (x: number, y: number) => ({ x, y, width: TARGET, height: TARGET });
+  if (height < 2 * TARGET) {
+    // A strip too low for two rows: everything in one.
+    const y = (height - TARGET) / 2;
+    const seekLeft = 2 * TARGET + SEEK_INSET;
+    return {
+      fullscreen: target(0, y),
+      row: target(TARGET, y),
+      seek: { ...target(seekLeft, y), width: width - TARGET - SEEK_INSET - seekLeft },
+      close: target(width - TARGET, y),
+      compact: true,
+      skips: false,
+      time: false,
+    };
+  }
+  const foot = height - TARGET;
+  const compact = width < ROW.width || foot - TARGET < ROW.height;
+  const skips = width >= COMPACT_ROW.width;
+  const row = compact ? { ...COMPACT_ROW, width: skips ? COMPACT_ROW.width : TARGET } : ROW;
+  return {
+    fullscreen: target(0, 0),
+    close: target(width - TARGET, 0),
+    // Centred, or between the corner buttons where the picture is low; only wide ones are.
+    row: {
+      ...row,
+      x: (width - row.width) / 2,
+      y: Math.min((height - row.height) / 2, foot - row.height),
+    },
+    compact,
+    skips,
+    seek: { x: SEEK_INSET, y: foot, width: width - 2 * SEEK_INSET, height: TARGET },
+    time: skips && width >= TIME_MIN_WIDTH,
+  };
+}
+
 /** The resting place for `corner`, above whatever is under it, with the keyboard `keyboard` points tall. */
 export function cornerPosition(
   geometry: FloatingGeometry,
