@@ -1,13 +1,15 @@
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
+import { isAudioPreview, mediaPlayerKey } from "../../lib/mediaPlayerSource";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
 import { refreshAssetUrl } from "../../state/assets";
-import { ShuttleFullscreen } from "./ShuttlePlayer";
+import { shuttleCacheKey, ShuttleFullscreen } from "./ShuttlePlayer";
 
 /**
- * A video tile opened full screen in the T3 Shuttle Player (it replaces AVKit's player). Inline players pause while
- * it is open, as they did for AVKit. A draft not sent yet plays from this device through the media cache.
+ * A video tile, or a link to a video or audio file, opened full screen in the T3 Shuttle Player (it replaces AVKit's
+ * player). It plays the same item as an embedded player of the file would, so it carries on in the now-playing bar
+ * once minimized. A draft not sent yet plays from this device through the media cache.
  */
 export function ShuttleVideoModal(props: {
   readonly source: VideoPreviewSource;
@@ -59,6 +61,9 @@ export function ShuttleVideoModal(props: {
   return (
     <ShuttleFullscreen
       uri={uri}
+      kind={isAudioPreview(source) ? "audio" : "video"}
+      cacheKey={mediaPlayerKey(source)}
+      streamKey={uri === null ? undefined : shuttleCacheKey(uri)}
       failed={failed}
       title={media?.name ?? (source.type === "local" ? source.attachment.name : "")}
       environmentId={media !== null && "environmentId" in media ? media.environmentId : null}

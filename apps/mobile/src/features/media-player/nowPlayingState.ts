@@ -1,37 +1,61 @@
 /**
  * The now-playing bar's rules, as on the Mac: it shows whatever the native player holds (playing, or paused but not
- * closed with ×) on every screen, its source's own thread included, where the source's player and the bar show the
- * same playback.
+ * closed) on every screen, its source's own thread included, whichever player opened it: one in a chat, the
+ * full-screen viewer a link opens, or the file viewer.
  */
-interface NowPlayingTarget {
+export interface NowPlayingTarget {
   readonly key: string;
-  readonly threadId: string;
+  /** Null for media opened outside a thread (a pull request, a new task's draft). */
+  readonly threadId: string | null;
+  readonly messageId: string | null;
 }
 
-/** A thread's player started `next`: it becomes the bar's item while the native player holds it. */
-export function nowPlayingAfterStart<T extends NowPlayingTarget>(
-  current: T | null,
-  next: T,
-  engineKey: string | null,
-): T | null {
-  return engineKey === next.key ? next : current;
+/** `next` is about to play. The same file opened again from a place that knows no message keeps the one it had. */
+export function nowPlayingNamed<T extends NowPlayingTarget>(current: T | null, next: T): T {
+  return current !== null &&
+    current.key === next.key &&
+    current.threadId === next.threadId &&
+    next.messageId === null
+    ? { ...next, messageId: current.messageId }
+    : next;
 }
 
-/** The native player changed: the item goes once the player holds something else or nothing (×, another file). */
+/**
+ * The bar's item once the native player holds `engineKey` (null: nothing). `named` is the file last loaded into it;
+ * until the player has taken that one, the bar keeps what it shows.
+ */
 export function nowPlayingAfterEngine<T extends NowPlayingTarget>(
   current: T | null,
+  named: T | null,
   engineKey: string | null,
 ): T | null {
-  return current !== null && engineKey !== current.key ? null : current;
+  if (engineKey === null) return null;
+  if (named?.key === engineKey) return named;
+  return current?.key === engineKey ? current : null;
 }
 
 /**
  * What tapping the bar's title does on a screen for `hereThreadId` (null: no thread): in the source's own thread it
- * scrolls to the source; anywhere else it opens that thread at the source.
+ * scrolls to the source; anywhere else it opens that thread at the source. Media from no thread opens full screen.
  */
 export function nowPlayingTitleAction(
   item: NowPlayingTarget,
   hereThreadId: string | null,
-): "scroll" | "open" {
+): "scroll" | "open" | "fullscreen" {
+  if (item.threadId === null) return "fullscreen";
   return item.threadId === hereThreadId ? "scroll" : "open";
+}
+
+/**
+ * How a player that starts by itself gets going. A file already playing carries on without a gap. The full-screen
+ * viewer, opened by a tap on the file, also starts a paused one, loading it again so a file replaced since is the
+ * one that plays; an inline player that comes back (its row scrolled in) leaves it paused.
+ */
+export function playerStart(
+  engine: { readonly key: string; readonly playing: boolean } | null,
+  key: string,
+  viewer: boolean,
+): "load" | "reload" | "keep" {
+  if (engine?.key !== key) return "load";
+  return viewer && !engine.playing ? "reload" : "keep";
 }

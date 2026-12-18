@@ -28,7 +28,9 @@ import {
   ThreadMediaRetainContext,
   ThreadMediaVisibleContext,
 } from "./ThreadMarkdownVideo";
+import { shuttleEngineSupported } from "../media-player/shuttleEngine";
 import { ThreadMediaMessageContext } from "../media-player/shuttleThreadScope";
+import { audioPreviewSource } from "../../lib/mediaPlayerSource";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
 import {
   enrichedContextLinkCustomization,
@@ -152,6 +154,7 @@ import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -1377,7 +1380,12 @@ function ThreadMediaVisibility(props: {
 type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">;
 
 interface MarkdownLinkHandlers {
-  readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
+  /** `messageId` is the message the link sits in, so media it opens can lead back there. */
+  readonly onLinkPress: (
+    href: string,
+    reply?: MarkdownLinkReply,
+    messageId?: string | null,
+  ) => void;
   readonly fileContextMenu: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction: (
     href: string,
@@ -1504,11 +1512,12 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
+  const messageId = useContext(ThreadMediaMessageContext);
   const onImagePress = props.linkHandlers.onImagePress;
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
     ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
-    onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
+    onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply, messageId),
     onFileContextMenuAction: (href, actionId) =>
       props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
     linkCustomization: (href) =>
@@ -3102,14 +3111,15 @@ function UserMessageContent(props: UserMessageContentProps) {
       : gt`${{ label: ref.label }} (unavailable)`;
     return `[${label}](t3-context://v1/${ref.kind}/${ref.contextId})`;
   });
+  const messageId = useContext(ThreadMediaMessageContext);
   const onLinkPress = (href: string) => {
     const reference = parseComposerContextHref(href);
-    if (!reference) return props.linkHandlers.onLinkPress?.(href);
+    if (!reference) return props.linkHandlers.onLinkPress?.(href, undefined, messageId);
     const record = props.context?.records.find(
       (record) => record.contextId === reference.contextId,
     );
     if (record?.kind === "mention" && "path" in record) {
-      props.linkHandlers.onLinkPress?.(record.path);
+      props.linkHandlers.onLinkPress?.(record.path, undefined, messageId);
       return;
     }
     if (record?.kind === "thread" && "threadId" in record) {
@@ -3591,13 +3601,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly scope: string;
     readonly file: FilePreviewSource | null;
     readonly video: VideoPreviewSource | null;
+    /** The message the video was opened from. */
+    readonly videoMessageId: string | null;
   } | null>(null);
   if (preview !== null && preview.scope !== markdownLinkScope) setPreview(null);
   const expandedFile = preview?.scope === markdownLinkScope ? preview.file : null;
   const expandedVideo = preview?.scope === markdownLinkScope ? preview.video : null;
   const openPreview = (
     scope: string,
-    media: { file: FilePreviewSource } | { video: VideoPreviewSource },
+    media:
+      | { file: FilePreviewSource }
+      | { video: VideoPreviewSource; videoMessageId: string | null },
   ) =>
     setPreview((current) => {
       const live = current?.scope === scope ? current : null;
@@ -3605,6 +3619,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         scope,
         file: "file" in media ? media.file : (live?.file ?? null),
         video: "video" in media ? media.video : (live?.video ?? null),
+        videoMessageId: "video" in media ? media.videoMessageId : (live?.videoMessageId ?? null),
       };
     });
   const closeFilePreview = () =>
@@ -3805,6 +3820,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     imageEmbed = false,
     reply?: MarkdownLinkReply,
     withGallery?: (source: FilePreviewSource) => FilePreviewSource,
+    messageId: string | null = null,
   ) => {
     markdownLinkRequest.current?.abort();
     const request = new AbortController();
@@ -3845,10 +3861,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const scope = markdownLinkScope;
       const openMediaPreview = () => {
         if (request.signal.aborted) return;
+        if (media.kind === "video") {
+          openPreview(scope, { video: media.source, videoMessageId: messageId });
+          return;
+        }
+        const audio = shuttleEngineSupported ? audioPreviewSource(media.source) : null;
         openPreview(
           scope,
-          media.kind === "video"
-            ? { video: media.source }
+          audio !== null
+            ? { video: audio, videoMessageId: messageId }
             : { file: withGallery ? withGallery(media.source) : media.source },
         );
       };
@@ -3922,7 +3943,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         },
         standalone,
       ),
-    onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
+    onLinkPress: (href, reply, messageId) =>
+      onMarkdownLinkPress(href, false, reply, undefined, messageId),
     linkCustomization: enrichedThreadLinkCustomization,
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
@@ -5343,11 +5365,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           </View>
         ) : null}
-        <VideoPreviewModal
-          source={expandedVideo}
-          onRequestClose={closeVideoPreview}
-          onAttachFile={props.onAttachPreviewFile}
-        />
+        <ThreadMediaMessageContext value={preview?.videoMessageId ?? null}>
+          <VideoPreviewModal
+            source={expandedVideo}
+            onRequestClose={closeVideoPreview}
+            onAttachFile={props.onAttachPreviewFile}
+          />
+        </ThreadMediaMessageContext>
         {setupDetailsOpen && props.worktreeSetup ? (
           <WorktreeSetupDetails
             {...props.worktreeSetup}

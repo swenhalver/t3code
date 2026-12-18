@@ -2,6 +2,7 @@ import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { withUniwind } from "uniwind";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -15,6 +16,7 @@ import {
   useNowPlayingProgress,
   type NowPlayingItem,
 } from "./nowPlaying";
+import { nowPlayingTitleAction } from "./nowPlayingState";
 import { SkipIcon, shuttleClock } from "./ShuttleDeck";
 import { command } from "./shuttleEngine";
 import { ShuttleFullscreen } from "./ShuttlePlayer";
@@ -48,6 +50,27 @@ export function NowPlayingBar(props: {
   return <NowPlayingCard item={item} hereThreadId={props.threadId} style={props.style} />;
 }
 
+/**
+ * The bar at the foot of a screen with no tab bar or composer to float over (files, attachments), in the column's
+ * flow so it covers nothing. Its title opens the source's thread, as from any other screen.
+ */
+export function NowPlayingFooter() {
+  const insets = useSafeAreaInsets();
+  return (
+    <NowPlayingBar
+      threadId={null}
+      style={{
+        width: "100%",
+        maxWidth: 560,
+        alignSelf: "center",
+        paddingHorizontal: 12,
+        paddingTop: NOW_PLAYING_CARD_GAP,
+        paddingBottom: Math.max(insets.bottom, NOW_PLAYING_CARD_GAP),
+      }}
+    />
+  );
+}
+
 function NowPlayingCard(props: {
   readonly item: NowPlayingItem;
   readonly hereThreadId: string | null;
@@ -61,7 +84,10 @@ function NowPlayingCard(props: {
   const fraction = progress.d ? Math.min(1, Math.max(0, progress.t / progress.d)) : 0;
   const video = item.kind === "video";
   const here = item.threadId === props.hereThreadId;
-  const openSource = () => openNowPlayingThread(props.hereThreadId);
+  const openSource = () => {
+    if (nowPlayingTitleAction(item, props.hereThreadId) === "fullscreen") setFullscreen(true);
+    else openNowPlayingThread(props.hereThreadId);
+  };
   const subtitle = item.threadTitle
     ? `${shuttleClock(progress.t)} · ${item.threadTitle}`
     : shuttleClock(progress.t);
@@ -69,11 +95,9 @@ function NowPlayingCard(props: {
     <View pointerEvents="box-none" style={props.style}>
       <CardSurface>
         <Pressable
-          // Audio has no picture to open; its tile goes to the source like the text beside it.
-          accessible={video}
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
-          onPress={video ? () => setFullscreen(true) : openSource}
+          onPress={() => setFullscreen(true)}
           className="items-center justify-center overflow-hidden rounded-full bg-subtle active:opacity-80"
           style={{ width: ART_SIZE, height: ART_SIZE }}
         >
@@ -99,7 +123,11 @@ function NowPlayingCard(props: {
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ title: item.title }}`}
           accessibilityHint={
-            here ? gt`Scrolls to it in this thread` : gt`Opens the thread it is playing from`
+            item.threadId === null
+              ? undefined
+              : here
+                ? gt`Scrolls to it in this thread`
+                : gt`Opens the thread it is playing from`
           }
           onPress={openSource}
           className="min-w-0 flex-1 justify-center gap-[3px] self-stretch active:opacity-70"
@@ -150,7 +178,7 @@ function NowPlayingCard(props: {
           width={26}
           // Its slop reaches into the card's right padding rather than over the skip button.
           slop={{ left: 4, right: 14 }}
-          onPress={closeNowPlaying}
+          onPress={() => closeNowPlaying(item.key)}
         >
           <SymbolView
             name="xmark"
@@ -165,6 +193,7 @@ function NowPlayingCard(props: {
         <ShuttleThreadScopeContext.Provider value={item.scope}>
           <ShuttleFullscreen
             uri={item.uri}
+            kind={item.kind}
             title={item.title}
             environmentId={item.environmentId}
             cacheKey={item.key}

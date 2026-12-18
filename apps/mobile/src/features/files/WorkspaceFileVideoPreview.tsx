@@ -8,6 +8,7 @@ import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 export function WorkspaceFileVideoPreview(props: {
   readonly name: string;
   readonly thumbnailKey: string;
+  readonly playerKey?: string;
   readonly uri: string | null;
   readonly source: MediaVideoPreviewSource | null;
   readonly resolvePlaybackUri: () => Promise<string | null>;
@@ -26,6 +27,7 @@ export function WorkspaceFileVideoPreview(props: {
         resolvePlaybackUri={props.resolvePlaybackUri}
         name={props.name}
         thumbnailKey={props.thumbnailKey}
+        playerKey={props.playerKey}
         fitToVideo
         hideMoreActions
         actionsSource={props.source?.actionsSource}

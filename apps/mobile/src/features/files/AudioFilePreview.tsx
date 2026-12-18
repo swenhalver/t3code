@@ -7,7 +7,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
-import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
+import { shuttleCacheKey, ShuttlePlayer } from "../media-player/ShuttlePlayer";
 import { isShuttlePlayableUri } from "../../lib/mediaProxy";
 
 function timestamp(seconds: number) {
@@ -15,7 +15,13 @@ function timestamp(seconds: number) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
-type AudioFilePreviewProps = { uri: string; title?: string; onRetry: () => void };
+type AudioFilePreviewProps = {
+  uri: string;
+  title?: string;
+  /** The Shuttle player's key for the file (see audioPlayerKey). */
+  playerKey?: string;
+  onRetry: () => void;
+};
 
 /** Audio plays in the T3 Shuttle Player; the native player is left only where a local file cannot be served to it. */
 export function AudioFilePreview(props: AudioFilePreviewProps) {
@@ -29,6 +35,8 @@ export function AudioFilePreview(props: AudioFilePreviewProps) {
           kind="audio"
           title={props.title ?? gt`Audio`}
           layout="intrinsic"
+          cacheKey={props.playerKey}
+          streamKey={shuttleCacheKey(props.uri)}
           resolveUri={async () => {
             props.onRetry();
             return null;

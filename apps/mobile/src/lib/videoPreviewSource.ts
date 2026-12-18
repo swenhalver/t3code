@@ -84,6 +84,13 @@ export interface LocalVideoPreviewSource {
 
 export type VideoPreviewSource = LocalVideoPreviewSource | MediaVideoPreviewSource;
 
+/** Identity of a video preview: a different file is a new presentation. */
+export function videoPreviewKey(source: VideoPreviewSource): string {
+  return source.type === "local"
+    ? `local:${source.attachment.id}:${source.attachment.fileUri}`
+    : mediaVideoThumbnailKey(source);
+}
+
 export function attachmentVideoPreviewSource(
   environmentId: EnvironmentId,
   attachment: ChatFileAttachment,
