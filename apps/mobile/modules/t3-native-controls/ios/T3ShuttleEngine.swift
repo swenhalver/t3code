@@ -35,13 +35,15 @@ final class T3ShuttleEngine: NSObject {
   private var rate: Float = 1
   private var ended = false
   private var failed = false
+  /// The file can no longer be fetched; what is already loaded still plays.
+  private var unreachable = false
   /// Where the last jump is headed while its seek runs, so quick skips add up.
   private var seekTarget: Double?
   private var pendingStart: (t: Double, play: Bool)?
   private var resumeAfterInterruption = false
   private var generation = 0
   private var playerObservation: NSKeyValueObservation?
-  private var itemObservation: NSKeyValueObservation?
+  private var itemObservations: [NSKeyValueObservation] = []
   private var endObserver: NSObjectProtocol?
   private var timeObserver: Any?
   private var commandTargets: [(MPRemoteCommand, Any)] = []
@@ -60,6 +62,9 @@ final class T3ShuttleEngine: NSObject {
     center.addObserver(self, selector: #selector(interrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
     playerObservation = player.observe(\.timeControlStatus, options: [.new]) { _, _ in
       DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.changed() } }
+    }
+    T3MediaProxy.shared.onFailure = { url in
+      DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.lost(url) } }
     }
     timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { _ in
       MainActor.assumeIsolated { T3ShuttleEngine.shared.tick() }
@@ -93,9 +98,14 @@ final class T3ShuttleEngine: NSObject {
     player.isMuted = false
     #endif
     let generation = generation
-    itemObservation = playerItem.observe(\.status, options: [.initial, .new]) { _, _ in
-      DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.statusChanged(generation) } }
-    }
+    itemObservations = [
+      playerItem.observe(\.status, options: [.initial, .new]) { _, _ in
+        DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.statusChanged(generation) } }
+      },
+      playerItem.observe(\.isPlaybackBufferEmpty, options: [.new]) { _, _ in
+        DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.changed() } }
+      },
+    ]
     endObserver = NotificationCenter.default.addObserver(
       forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main
     ) { _ in
@@ -190,7 +200,7 @@ final class T3ShuttleEngine: NSObject {
       "t": seekTarget ?? seconds(of: player.currentTime()),
       "d": duration,
       "playing": player.timeControlStatus != .paused,
-      "buffering": player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+      "buffering": starved,
       "rate": Double(rate),
       "muted": player.isMuted,
       "loop": loop,
@@ -200,6 +210,16 @@ final class T3ShuttleEngine: NSObject {
       "width": Double(size.width),
       "height": Double(size.height),
     ]
+  }
+
+  /// Out of film to play. `playImmediately` keeps AVPlayer "playing" through a jump to a spot that is not loaded, so
+  /// its own status does not tell.
+  private var starved: Bool {
+    guard player.timeControlStatus != .waitingToPlayAtSpecifiedRate else { return true }
+    guard let playerItem = player.currentItem, playerItem.status == .readyToPlay else { return false }
+    guard let seekTarget else { return playerItem.isPlaybackBufferEmpty && !ended }
+    let target = CMTime(seconds: seekTarget, preferredTimescale: 600)
+    return !playerItem.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(target) }
   }
 
   // MARK: - Surfaces
@@ -248,6 +268,7 @@ final class T3ShuttleEngine: NSObject {
     let target = max(0, duration > 0 ? min(t, duration - 0.05) : t)
     seekTarget = target
     ended = false
+    unreachable = false
     let generation = generation
     player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { done in
       DispatchQueue.main.async {
@@ -281,6 +302,12 @@ final class T3ShuttleEngine: NSObject {
     default:
       break
     }
+  }
+
+  private func lost(_ url: URL) {
+    guard item?.url == url else { return }
+    unreachable = true
+    changed()
   }
 
   private func reachedEnd(_ generation: Int) {
@@ -319,7 +346,7 @@ final class T3ShuttleEngine: NSObject {
 
   private func close() {
     generation += 1
-    itemObservation = nil
+    itemObservations = []
     if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     endObserver = nil
     player.pause()
@@ -327,6 +354,7 @@ final class T3ShuttleEngine: NSObject {
     item = nil
     ended = false
     failed = false
+    unreachable = false
     seekTarget = nil
     pendingStart = nil
     resumeAfterInterruption = false
@@ -340,6 +368,11 @@ final class T3ShuttleEngine: NSObject {
   }
 
   private func changed() {
+    if unreachable, !failed, starved || pendingStart != nil {
+      failed = true
+      pendingStart = nil
+      player.pause()
+    }
     guard let body = snapshot() else { return }
     emit?(body)
     updateNowPlaying()
