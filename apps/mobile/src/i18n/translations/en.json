@@ -14000,5 +14000,7 @@
   "ca5549eb60cb497d": "Move to the bottom right",
   "9f1e8ebbd76b9bcb": "Minimize to the audio bar",
   "15738faf1204212a": ["Show ", ["title"], " in the mini player"],
-  "f6ca8a7f98d4352c": "Dock to the message box"
+  "f6ca8a7f98d4352c": "Dock to the message box",
+  "9c26896cf2314c03": "Move to the bottom",
+  "251b74c7123ae974": "Move to the top"
 }

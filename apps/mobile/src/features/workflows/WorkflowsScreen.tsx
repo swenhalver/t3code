@@ -35,6 +35,7 @@ import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 
 const TABS = [
   {
@@ -225,6 +226,7 @@ export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
+  const topClearance = useWorkspaceTabControls()?.topClearance ?? 0;
   const gt = useGT();
   const m = useMessages();
   const live = useAtomValue(
@@ -283,7 +285,7 @@ export function WorkflowsScreen() {
   return (
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
+      contentContainerStyle={{ paddingTop: topClearance, paddingBottom: insets.bottom + 96 }}
     >
       {sections.flatMap(({ environment, snapshot, error }) =>
         snapshot === null && error !== null

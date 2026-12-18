@@ -508,6 +508,8 @@ export interface ThreadFeedProps {
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
+  /** Room kept above the first row, below the title bar, for the now-playing bar. */
+  readonly topClearance?: number;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
@@ -3659,8 +3661,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
-  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
-  const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+  const topClearance = props.topClearance ?? 0;
+  const topContentInset = (usesNativeAutomaticInsets ? 0 : columnTopInset) + topClearance;
+  const contentTopInsetOffset = usesNativeAutomaticInsets ? barInset : 0;
+  const anchorTopInset = contentTopInsetOffset + topContentInset;
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -4284,7 +4288,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
-  const headerSizeRef = useRef(usesNativeAutomaticInsets ? 0 : topContentInset);
+  const headerSizeRef = useRef(topContentInset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
   useEffect(
     () => () => {
@@ -4426,8 +4430,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   index,
                   viewPosition: 0,
                   // A native content inset already clears the bars.
-                  viewOffset:
-                    (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
+                  viewOffset: topContentInset + CHAT_LIST_ANCHOR_OFFSET,
                   animated: false,
                 }
               : { index, viewPosition: 0.2, animated: false },
@@ -4486,7 +4489,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     (entry) => (entry.type === "message" ? entry.id : null),
     { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
   );
-  const contentTopInsetOffset = usesNativeAutomaticInsets ? anchorTopInset : 0;
   const historyAutoLoadSuppressed =
     settling ||
     loadedListKey !== feedThreadKey ||
@@ -5212,7 +5214,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
             contentInsetEndAdjustment={props.contentInsetEndAdjustment}
             keyboardOffset={props.keyboardOffset}
-            {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
+            {...(usesNativeAutomaticInsets ? { contentInset: { top: barInset } } : {})}
             freeze={props.freeze}
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
@@ -5300,7 +5302,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
-                {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}
+                {topContentInset > 0 ? <View style={{ height: topContentInset }} /> : null}
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
                   <WorktreeSetupCard
                     key={props.threadId}
@@ -5388,7 +5390,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             pointerEvents="none"
             className="absolute z-[100]"
             style={{
-              top: barInset + 8,
+              top: barInset + topClearance + 8,
               left: contentLeftInset + 12,
               right: contentRightInset + 12,
             }}

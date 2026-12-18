@@ -410,7 +410,7 @@ export function IssuesScreen(
             refreshing={list.isPending && list.answers.length > 0}
             onRefresh={list.refresh}
             // The list already accounts for the navigation header in its content inset.
-            progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
+            progressViewOffset={Platform.OS === "ios" ? 60 + workspace.topClearance : undefined}
           />
         }
         alwaysBounceVertical
@@ -445,6 +445,9 @@ export function IssuesScreen(
         ListHeaderComponentStyle={{ zIndex: 1 }}
         ListHeaderComponent={
           <>
+            {workspace.topClearance > 0 ? (
+              <View style={{ height: workspace.topClearance }} />
+            ) : null}
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}

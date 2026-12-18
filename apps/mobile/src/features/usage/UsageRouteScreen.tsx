@@ -48,6 +48,7 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
@@ -134,6 +135,8 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const tabs = useWorkspaceTabControls();
+  const topClearance = props.workspace ? (tabs?.topClearance ?? 0) : 0;
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -301,14 +304,18 @@ function UsageScreen(props: {
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
-          contentContainerClassName="px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+          contentContainerClassName="px-5"
+          contentContainerStyle={{
+            paddingTop: 16 + topClearance,
+            paddingBottom: Math.max(insets.bottom, 18) + 18,
+          }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
             showingLimits || canReadDiagnostics ? (
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
                 onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
+                progressViewOffset={topClearance > 0 ? topClearance : undefined}
               />
             ) : undefined
           }

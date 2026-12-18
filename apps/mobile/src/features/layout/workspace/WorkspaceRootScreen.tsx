@@ -39,8 +39,13 @@ import {
   useWorkspaceTabs,
 } from "./WorkspaceTabsContext";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
-import { NowPlayingBar, useNowPlayingBarShown } from "../../media-player/NowPlayingBar";
+import {
+  NowPlayingBar,
+  useNowPlayingBarShown,
+  useNowPlayingTopSpace,
+} from "../../media-player/NowPlayingBar";
 import { NOW_PLAYING_CARD_GAP, NOW_PLAYING_CARD_HEIGHT } from "../../media-player/nowPlayingState";
+import { useContentTopInset } from "../../../components/ui/useBarInset";
 import { useWorkspaceDockFrame } from "./workspaceDockFrame";
 import {
   WORKSPACE_DOCK,
@@ -98,7 +103,7 @@ function WorkspaceRootContent() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
   const primaryColumn = use(NativePrimaryColumnContext);
   const columnMetrics = useNativeColumnLayoutMetrics();
@@ -155,9 +160,10 @@ function WorkspaceRootContent() {
         separateBackground
       />
     ) : undefined;
-  // Beside a detail column the card shows over the detail's composer instead; a keyboard would cover it.
-  const nowPlayingShown =
-    useNowPlayingBarShown() && !sidebarNavigation && !headerOnly && keyboardHeight === 0;
+  // Beside a detail column the card shows over the detail's composer instead.
+  const nowPlayingShown = useNowPlayingBarShown() && !sidebarNavigation && !headerOnly;
+  const nowPlayingTopSpace = useNowPlayingTopSpace();
+  const topInset = useContentTopInset();
   const dock = useWorkspaceDockFrame();
   // The card floats just above the tab bar's capsule, spanning it and compose; lists scroll on under it.
   const nowPlayingPlacement =
@@ -169,8 +175,21 @@ function WorkspaceRootContent() {
         }
       : { left: 16, right: 16, bottom: dockClearance - 16 + NOW_PLAYING_CARD_GAP };
   const bottomClearance =
-    dockClearance + (nowPlayingShown ? NOW_PLAYING_CARD_HEIGHT + NOW_PLAYING_CARD_GAP : 0);
-  const context = { ...controls, bottomClearance };
+    dockClearance +
+    (nowPlayingShown && nowPlayingTopSpace === 0 && keyboardHeight === 0
+      ? NOW_PLAYING_CARD_HEIGHT + NOW_PLAYING_CARD_GAP
+      : 0);
+  const context = {
+    ...controls,
+    bottomClearance,
+    topClearance: nowPlayingShown ? nowPlayingTopSpace : 0,
+  };
+  const { left, right, bottom } = nowPlayingPlacement;
+  const nowPlayingTravel = () => {
+    "worklet";
+    const gaps = bottom + topInset + NOW_PLAYING_CARD_GAP;
+    return windowHeight - gaps - NOW_PLAYING_CARD_HEIGHT;
+  };
 
   return (
     <WorkspaceTabsContext value={context}>
@@ -230,7 +249,21 @@ function WorkspaceRootContent() {
           )}
         </SafeAreaInsetsContext>
         {nowPlayingShown ? (
-          <NowPlayingBar threadId={null} style={{ position: "absolute", ...nowPlayingPlacement }} />
+          <NowPlayingBar
+            threadId={null}
+            place="top"
+            travel={nowPlayingTravel}
+            style={{ position: "absolute", left, right, top: topInset + NOW_PLAYING_CARD_GAP }}
+          />
+        ) : null}
+        {/* The keyboard would cover it here. */}
+        {nowPlayingShown && keyboardHeight === 0 ? (
+          <NowPlayingBar
+            threadId={null}
+            place="bottom"
+            travel={nowPlayingTravel}
+            style={{ position: "absolute", left, right, bottom }}
+          />
         ) : null}
         {deviceType !== "pad" && deviceType !== "phone" && sidebarPicker ? (
           <WorkspaceTabDock placement="column" />

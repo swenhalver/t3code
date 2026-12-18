@@ -4,12 +4,12 @@ import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
-import { NowPlayingFooter } from "./NowPlayingBar";
+import { NowPlayingColumn } from "./NowPlayingBar";
 import { ShuttleThreadScopeContext } from "./shuttleThreadScope";
 
 /**
  * A thread's screen outside its chat (a file, an attachment): players on it belong to the thread as the chat's do, and
- * the now-playing bar sits at its foot. `threadId` is null for a new task's draft.
+ * the now-playing bar sits at its foot or head. `threadId` is null for a new task's draft.
  */
 export function ThreadMediaScreen(props: {
   readonly environmentId: EnvironmentId | null;
@@ -42,8 +42,7 @@ export function ThreadMediaScreen(props: {
   return (
     <ShuttleThreadScopeContext.Provider value={scope}>
       <View className="flex-1 bg-sheet">
-        <View className="flex-1">{props.children}</View>
-        <NowPlayingFooter />
+        <NowPlayingColumn>{props.children}</NowPlayingColumn>
       </View>
     </ShuttleThreadScopeContext.Provider>
   );

@@ -38,7 +38,7 @@ import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/del
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { closeNowPlaying } from "../media-player/nowPlaying";
-import { NowPlayingFooter } from "../media-player/NowPlayingBar";
+import { NowPlayingColumn } from "../media-player/NowPlayingBar";
 import { ThreadMediaScreen } from "../media-player/ThreadMediaScreen";
 import { audioPlayerKey, mediaPlayerKey } from "../../lib/mediaPlayerSource";
 import { EpubFilePreview } from "./EpubFilePreview";
@@ -624,7 +624,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   }
 
   return (
-    <View className="flex-1">
+    <NowPlayingColumn>
       <FilesBrowserHeader
         projectName={projectName}
         searchQuery={searchQuery}
@@ -658,8 +658,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         />
         <FilesToolbarBottomFade />
       </ScreenContent>
-      <NowPlayingFooter />
-    </View>
+    </NowPlayingColumn>
   );
 }
 

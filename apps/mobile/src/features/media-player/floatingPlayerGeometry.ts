@@ -54,6 +54,9 @@ export interface FloatingGeometry {
 
 export const FLOATING_MARGIN = 11;
 
+/** How the player springs to the place it was let go for. */
+export const PLACE_SPRING = { stiffness: 260, damping: 27, mass: 1 } as const;
+
 // A 16:9 picture is 378 x 213, as in YouTube's iPad app. Other shapes cover the same area, but none is taller than
 // this: a portrait video stays small and narrow.
 const PICTURE_WIDTH = 378;
@@ -65,8 +68,8 @@ const PICTURE_MIN_HEIGHT = 80;
 // Under this the app itself goes to its one-column phone layout, where the picture would cover most of a list.
 const MIN_WINDOW = { width: 600, height: 480 };
 
-/** Seconds of the release speed the picture carries on for when choosing its corner. */
-const THROW_SECONDS = 0.25;
+/** Seconds of the release speed the player carries on for when choosing its place. */
+export const THROW_SECONDS = 0.25;
 
 export function floatingPlayerFits(window: FloatingSize): boolean {
   return window.width >= MIN_WINDOW.width && window.height >= MIN_WINDOW.height;

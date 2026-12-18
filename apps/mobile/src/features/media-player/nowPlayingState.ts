@@ -64,3 +64,5 @@ export function playerStart(
 export const NOW_PLAYING_CARD_HEIGHT = 70;
 export const NOW_PLAYING_CARD_GAP = 8;
 export const NOW_PLAYING_COMPOSER_INSET = 12;
+/** What a screen's content keeps free under the title bar while the bar is there. */
+export const NOW_PLAYING_TOP_SPACE = NOW_PLAYING_CARD_HEIGHT + 2 * NOW_PLAYING_CARD_GAP;

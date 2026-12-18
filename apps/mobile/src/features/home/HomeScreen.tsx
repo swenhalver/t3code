@@ -282,7 +282,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const homeScrollGesture = useNativeGesture();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
-  const emptyTopInset = useWorkspaceListEmptyTopInset();
+  const topClearance = workspace?.topClearance ?? 0;
+  const emptyTopInset = useWorkspaceListEmptyTopInset() + topClearance;
   const fabTop = use(FabTopContext);
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const screenMetrics = useNativeLayoutMetrics();
@@ -980,6 +981,7 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const v2ListHeader = (
     <>
+      {topClearance > 0 ? <View style={{ height: topClearance }} /> : null}
       {listHeader}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters

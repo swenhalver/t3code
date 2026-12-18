@@ -244,8 +244,13 @@ import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { ComposerFloatingObstacle } from "../media-player/floatingPlayerSurroundings";
-import { NowPlayingBar } from "../media-player/NowPlayingBar";
-import { NOW_PLAYING_CARD_GAP, NOW_PLAYING_COMPOSER_INSET } from "../media-player/nowPlayingState";
+import { NowPlayingBar, useNowPlayingTopSpace } from "../media-player/NowPlayingBar";
+import { useNowPlayingPlace } from "../media-player/nowPlayingPlace";
+import {
+  NOW_PLAYING_CARD_GAP,
+  NOW_PLAYING_CARD_HEIGHT,
+  NOW_PLAYING_COMPOSER_INSET,
+} from "../media-player/nowPlayingState";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -562,7 +567,11 @@ function ThreadDetailBody(
     }
   };
   const windowHeight = useWindowDimensions().height;
-  const navigationHeaderHeight = useBarOverlap();
+  const barOverlap = useBarOverlap();
+  const nowPlayingTopSpace = useNowPlayingTopSpace();
+  const topClearance = props.draftMode ? 0 : nowPlayingTopSpace;
+  // Whatever rises towards the title bar stops below the now-playing bar there.
+  const navigationHeaderHeight = barOverlap + topClearance;
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
@@ -1231,7 +1240,20 @@ function ThreadDetailBody(
   // so typing in the composer does not re-render the screen.
   const usageLimitsOpen = usageLimitsReport !== null && activeUserInputRequestId === null;
   const [usageLimitsLayout, setUsageLimitsLayout] = useState({ overlay: 0, panel: 0 });
+  const composerOverlayHeight = useSharedValue(estimatedOverlayHeight);
+  const nowPlayingAtTop = useNowPlayingPlace().at === "top";
+  // The bar's place at the bottom tops the composer's overlay, which holds it only while it is there.
+  const nowPlayingTravel = () => {
+    "worklet";
+    const keyboard = keyboardStickyEnabled
+      ? Math.max(0, -keyboardTranslation.value - composerKeyboardOffset)
+      : 0;
+    const held = nowPlayingAtTop ? NOW_PLAYING_CARD_HEIGHT + NOW_PLAYING_CARD_GAP : 0;
+    const bottom = controlInsets.bottom + composerOverlayHeight.value + held + keyboard;
+    return screenAreaHeight - bottom - barOverlap - NOW_PLAYING_CARD_GAP;
+  };
   const handleComposerOverlayLayout = (event: LayoutChangeEvent) => {
+    composerOverlayHeight.set(event.nativeEvent.layout.height);
     if (!questionInFlow) onComposerLayout(event);
     if (!usageLimitsOpen) return;
     const overlay = event.nativeEvent.layout.height;
@@ -1766,6 +1788,7 @@ function ThreadDetailBody(
                       contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                       layoutVariant={layoutVariant}
                       usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                      topClearance={topClearance}
                       onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
                       onIsAtEndChange={setIsAtEnd}
                       skills={selectedProviderSkills}
@@ -1873,6 +1896,8 @@ function ThreadDetailBody(
                     {props.draftMode ? null : (
                       <NowPlayingBar
                         threadId={props.selectedThread.id}
+                        place="bottom"
+                        travel={nowPlayingTravel}
                         style={{
                           marginHorizontal: NOW_PLAYING_COMPOSER_INSET,
                           marginBottom: NOW_PLAYING_CARD_GAP,
@@ -2247,6 +2272,30 @@ function ThreadDetailBody(
               </Animated.View>
             </ComposerPopoverHost>
           </KeyboardStickyView>
+        ) : null}
+        {showContent && !props.draftMode ? (
+          <View
+            pointerEvents="box-none"
+            className="absolute"
+            style={{
+              top: barOverlap + NOW_PLAYING_CARD_GAP,
+              left: controlInsets.left,
+              right: controlInsets.right,
+            }}
+          >
+            <View
+              pointerEvents="box-none"
+              className="w-full self-center"
+              style={{ maxWidth: contentMaxWidth }}
+            >
+              <NowPlayingBar
+                threadId={props.selectedThread.id}
+                place="top"
+                travel={nowPlayingTravel}
+                style={{ marginHorizontal: NOW_PLAYING_COMPOSER_INSET }}
+              />
+            </View>
+          </View>
         ) : null}
         {goalSheetOpen ? (
           <ThreadGoalSheet

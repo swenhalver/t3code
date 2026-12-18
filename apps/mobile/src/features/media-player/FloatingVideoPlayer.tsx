@@ -31,6 +31,7 @@ import {
   FLOATING_PILL_SIZE,
   floatingOpenBox,
   floatingPlayerSize,
+  PLACE_SPRING,
   placeAfterRelease,
   restPosition,
   type FloatingCorner,
@@ -66,7 +67,7 @@ import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
 import { ShuttleVideo } from "./ShuttleVideoView";
 import { useIdleControls } from "./useIdleControls";
 
-const SPRING = { stiffness: 260, damping: 27, mass: 1, reduceMotion: ReduceMotion.System } as const;
+const SPRING = { ...PLACE_SPRING, reduceMotion: ReduceMotion.System } as const;
 const FADE = { duration: 160, reduceMotion: ReduceMotion.System } as const;
 const GROW = { duration: 220, reduceMotion: ReduceMotion.System } as const;
 // The inline player it left, or the one just opened, has said by now whether it shows.
@@ -261,9 +262,8 @@ function FloatingPicture(props: {
                   floating={{
                     onRestore: () => setMinimized(false),
                     onFullscreen: props.onOpen,
-                    actions: moves,
-                    onAction: move,
                   }}
+                  moves={{ actions: moves, onAction: move }}
                 />
               </View>
             </GestureDetector>
