@@ -7,7 +7,10 @@ import { withUniwind } from "uniwind";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { usePaneRole } from "../../components/ui/Pane";
 import { useControlTheme } from "../../components/ui/useControlTheme";
+import { useVideoFloats } from "./floatingPlayerSurroundings";
+import { NowPlayingFullscreen } from "./NowPlayingFullscreen";
 import {
   closeNowPlaying,
   openNowPlayingThread,
@@ -19,9 +22,7 @@ import {
 import { nowPlayingTitleAction } from "./nowPlayingState";
 import { SkipIcon, shuttleClock } from "./ShuttleDeck";
 import { command } from "./shuttleEngine";
-import { ShuttleFullscreen } from "./ShuttlePlayer";
 import { useShuttleSkip } from "./shuttleSettings";
-import { ShuttleThreadScopeContext } from "./shuttleThreadScope";
 import { ShuttleVideo } from "./ShuttleVideoView";
 
 /** The card's height, and the gap it keeps above the tab bar or composer. */
@@ -31,22 +32,29 @@ export const NOW_PLAYING_CARD_GAP = 8;
 const ART_SIZE = 50;
 const StyledGlassView = withUniwind(GlassView, { style: { fromClassName: "className" } });
 
-/** Whether the card shows: whenever the native player holds an item, as on the Mac. */
+/**
+ * Whether the workspace's root screen shows the card: whenever the native player holds an item, as on the Mac, unless
+ * it is a video floating over the app instead (FloatingVideoPlayer).
+ */
 export function useNowPlayingBarShown() {
-  return useNowPlaying() !== null;
+  const floats = useVideoFloats();
+  return useNowPlaying() !== null && !floats;
 }
 
 /**
  * The player's current item, playing or paused, as a pill floating above the tab bar or composer, on every screen
  * (its source's thread included). `threadId` is the screen's thread (null: none), where the title scrolls to the
- * source instead of opening its thread. The caller places it with `style`.
+ * source instead of opening its thread. The caller places it with `style`. On iPad a video floats over the app instead
+ * (FloatingVideoPlayer), except on a sheet or full-screen page, which covers it: those have no pane role.
  */
 export function NowPlayingBar(props: {
   readonly threadId: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const item = useNowPlaying();
-  if (item === null) return null;
+  const floats = useVideoFloats();
+  const covered = usePaneRole() === null;
+  if (item === null || (floats && !covered)) return null;
   return <NowPlayingCard item={item} hereThreadId={props.threadId} style={props.style} />;
 }
 
@@ -189,19 +197,7 @@ function NowPlayingCard(props: {
           />
         </CardButton>
       </CardSurface>
-      {fullscreen ? (
-        <ShuttleThreadScopeContext.Provider value={item.scope}>
-          <ShuttleFullscreen
-            uri={item.uri}
-            kind={item.kind}
-            title={item.title}
-            environmentId={item.environmentId}
-            cacheKey={item.key}
-            autoPlay={false}
-            onExit={() => setFullscreen(false)}
-          />
-        </ShuttleThreadScopeContext.Provider>
-      ) : null}
+      {fullscreen ? <NowPlayingFullscreen item={item} onExit={() => setFullscreen(false)} /> : null}
     </View>
   );
 }

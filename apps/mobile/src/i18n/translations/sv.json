@@ -14083,5 +14083,9 @@
   "98df1b95e2596121": "Det gick inte att läsa in videon. Kontrollera anslutningen och försök igen.",
   "6e072c075c6477db": "Spelas nu",
   "46d5006330847bfc": "Öppnar tråden det spelas från",
-  "00a2c525ac8716c9": "Stoppa och stäng"
+  "00a2c525ac8716c9": "Stoppa och stäng",
+  "3844733e01059d7e": "Flytta till övre vänstra hörnet",
+  "e86f617d94f960a5": "Flytta till övre högra hörnet",
+  "e5ffc33f6f666cb5": "Flytta till nedre vänstra hörnet",
+  "ca5549eb60cb497d": "Flytta till nedre högra hörnet"
 }
