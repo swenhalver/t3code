@@ -10,13 +10,22 @@ import { MediaSourceCaption } from "./MediaSourceCaption";
 export function MediaPreviewHeader(props: {
   readonly title: string;
   readonly media: ReturnType<typeof useMediaActions>;
+  /** Floating over a video: one title line in a lower bar. */
+  readonly compact?: boolean;
+  /** The file's path under the title (default true). */
+  readonly showSource?: boolean;
   readonly closeAccessibilityLabel: string;
   readonly onClose: () => void;
 }) {
   return (
     <>
-      <View className="min-h-14 flex-row items-center gap-3 pl-4 pr-2">
-        <AppText className="flex-1 font-t3-medium text-base text-white" numberOfLines={2}>
+      <View
+        className={`${props.compact ? "min-h-12" : "min-h-14"} flex-row items-center gap-3 pl-4 pr-2`}
+      >
+        <AppText
+          className="flex-1 font-t3-medium text-base text-white"
+          numberOfLines={props.compact ? 1 : 2}
+        >
           {props.title}
         </AppText>
         <MediaActionsMenu media={props.media} inModal />
@@ -29,7 +38,7 @@ export function MediaPreviewHeader(props: {
           <SymbolView name="xmark" size={20} tintColor="#ffffff" type="monochrome" />
         </Pressable>
       </View>
-      <MediaSourceCaption source={props.media.title} />
+      {props.showSource === false ? null : <MediaSourceCaption source={props.media.title} />}
     </>
   );
 }

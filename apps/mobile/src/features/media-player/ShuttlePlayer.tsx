@@ -485,7 +485,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
           <View
             pointerEvents="none"
             className="absolute self-center rounded-md px-2.5 py-1"
-            style={{ top: "11%", backgroundColor: "rgba(16,18,22,0.8)" }}
+            style={{ top: overlay !== null ? "20%" : "11%", backgroundColor: "rgba(16,18,22,0.8)" }}
           >
             <AppText className="font-t3-medium text-sm tabular-nums text-white">{notice}</AppText>
           </View>
@@ -717,10 +717,10 @@ export function ShuttleFullscreen(props: {
         { opacity: chrome },
         landscape
           ? {
-              paddingTop: Math.max(insets.top, 8),
+              paddingTop: insets.top,
               paddingLeft: insets.left,
               paddingRight: insets.right,
-              paddingBottom: 24,
+              paddingBottom: 16,
             }
           : null,
       ]}
@@ -732,13 +732,15 @@ export function ShuttleFullscreen(props: {
           className="absolute inset-0"
           style={{
             experimental_backgroundImage:
-              "linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.65) 75%, rgba(0,0,0,0) 100%)",
+              "linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.6) 60%, rgba(0,0,0,0) 100%)",
           }}
         />
       ) : null}
       <MediaPreviewHeader
         title={props.title}
         media={media}
+        compact={landscape}
+        showSource={false}
         closeAccessibilityLabel={gt`Close player`}
         onClose={close}
       />
