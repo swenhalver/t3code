@@ -243,6 +243,7 @@ import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
+import { ComposerFloatingObstacle } from "../media-player/floatingPlayerSurroundings";
 import { NOW_PLAYING_CARD_GAP, NowPlayingBar } from "../media-player/NowPlayingBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -1860,6 +1861,11 @@ function ThreadDetailBody(
                 list's bottom inset, so any padding above the pill/composer
                 pushes the resting content floor up by the same amount. */}
                 <View onLayout={handleComposerOverlayLayout} className="w-full">
+                  <ComposerFloatingObstacle
+                    maxWidth={contentMaxWidth}
+                    bottom={controlInsets.bottom}
+                    keyboardOverlap={composerKeyboardOffset}
+                  />
                   <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                     {/* The player's current item (this thread's too) floats just above the composer. */}
                     {props.draftMode ? null : (

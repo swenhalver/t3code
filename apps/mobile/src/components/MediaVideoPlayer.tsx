@@ -17,6 +17,7 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
+import { InlineVideoPresence } from "../features/media-player/floatingPlayerSurroundings";
 import { ShuttlePlayer } from "../features/media-player/ShuttlePlayer";
 import { useNowPlaying } from "../features/media-player/nowPlaying";
 import { ShuttleThreadScopeContext } from "../features/media-player/shuttleThreadScope";
@@ -73,21 +74,23 @@ function ShuttleMediaVideo(props: {
     );
   }
   return (
-    <ShuttlePlayer
-      uri={uri}
-      kind="video"
-      title={props.name}
-      layout={props.layout}
-      autoPlay={props.autoPlay}
-      paused={props.paused}
-      resolveUri={props.resolvePlaybackUri}
-      onPlaybackStart={props.onPlaybackStart}
-      onPlayingChange={props.onPlaybackActivityChange}
-      actionsSource={props.actionsSource}
-      cacheKey={props.cacheKey}
-      streamKey={props.streamKey}
-      style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
-    />
+    <InlineVideoPresence playerKey={props.cacheKey} fill={props.layout === "fill"}>
+      <ShuttlePlayer
+        uri={uri}
+        kind="video"
+        title={props.name}
+        layout={props.layout}
+        autoPlay={props.autoPlay}
+        paused={props.paused}
+        resolveUri={props.resolvePlaybackUri}
+        onPlaybackStart={props.onPlaybackStart}
+        onPlayingChange={props.onPlaybackActivityChange}
+        actionsSource={props.actionsSource}
+        cacheKey={props.cacheKey}
+        streamKey={props.streamKey}
+        style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
+      />
+    </InlineVideoPresence>
   );
 }
 
