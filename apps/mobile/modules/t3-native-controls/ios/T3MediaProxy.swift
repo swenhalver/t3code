@@ -71,13 +71,19 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     let entry: Entry
     let serial: Int
     var chunk: Int
+    /// The last chunk asked for, if the request says.
+    let last: Int?
+    /// Asks for an exact piece. AVPlayer finishes no seek, not even a later one, until it has those it keeps open.
+    let brief: Bool
     var sent = 0
     var waiting: ((Bool) -> Void)?
 
-    init(entry: Entry, serial: Int, chunk: Int) {
+    init(entry: Entry, serial: Int, chunk: Int, last: Int?) {
       self.entry = entry
       self.serial = serial
       self.chunk = chunk
+      self.last = last
+      brief = last.map { $0 - chunk < T3MediaProxy.near } ?? false
     }
   }
 
@@ -88,9 +94,28 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var position: Int
     /// The newest reader here; an older one elsewhere is from before the jump.
     var serial: Int
-    /// The player sought here.
-    let sought: Bool
+    /// The seek that led here, if one did.
+    let seek: Int?
+    /// Until here the film gets the whole link. It moves on with what a seek reads until that lands: the player needs
+    /// everything from the keyframe to some way past the target.
+    private(set) var runway: Int
     var readAt = Date()
+
+    init(_ reader: Reader, position: Int, seek: Int?) {
+      entry = reader.entry
+      start = reader.chunk
+      self.position = position
+      serial = reader.serial
+      self.seek = seek
+      runway = start + T3MediaProxy.runway
+      if seek != nil { extendRunway() }
+    }
+
+    /// In whole runs, so it does not move on by single chunks.
+    mutating func extendRunway() {
+      let run = T3MediaProxy.seekRun
+      runway = start + (position - start + run - 1) / run * run + T3MediaProxy.seekRunway
+    }
 
     func holds(_ other: Entry, _ chunk: Int) -> Bool {
       other === entry && chunk >= start && chunk <= position + T3MediaProxy.near
@@ -124,6 +149,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private var lastSerial = 0
   private var spot: Spot?
   private var seeking = false
+  private var seeks = 0
   private var prefetching: [Entry] = []
   private let directory: URL
   private lazy var session: URLSession = {
@@ -171,9 +197,12 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     }
   }
 
-  /// The engine starts a seek, or it landed: until then a new reader elsewhere in the file is at the new spot.
+  /// The engine starts a seek, or it landed: until then a new reader elsewhere in the file shows the new spot.
   func seek(pending: Bool) {
-    queue.async { self.seeking = pending }
+    queue.async {
+      self.seeking = pending
+      if pending { self.seeks += 1 }
+    }
   }
 
   private static func address(_ entry: Entry, port: UInt16) -> String {
@@ -297,17 +326,20 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
 
   /// Worked out afresh each time from what the readers need now, so nothing queued for an old spot is left to run.
   private func nextJob() -> Job? {
+    let waiting = readers.values.filter { $0.waiting != nil }.sorted { $0.serial > $1.serial }
     if let spot {
-      let length = spot.sought ? Self.seekRunway : Self.runway
-      let runway = spot.start..<min(spot.start + length, spot.entry.chunkCount ?? Int.max)
+      for reader in waiting where reader.brief && reader.entry === spot.entry {
+        let left = (reader.last ?? reader.chunk) - reader.chunk + 1
+        if let job = job(reader.entry, from: reader.chunk, run: min(Self.demandRun, left), .demand) { return job }
+      }
+      let runway = spot.start..<max(spot.start, min(spot.runway, spot.entry.chunkCount ?? Int.max))
       if !runway.allSatisfy(spot.entry.have.contains) {
         guard let chunk = runway.first(where: { isFree(spot.entry, $0) }) else { return nil }
         let left = runway.upperBound - chunk
-        return job(spot.entry, from: chunk, run: spot.sought ? min(Self.seekRun, left) : left, .demand)
+        return job(spot.entry, from: chunk, run: spot.seek != nil ? min(Self.seekRun, left) : left, .demand)
       }
     }
     let running = Dictionary(grouping: transfers.values, by: \.job.priority).mapValues(\.count)
-    let waiting = readers.values.filter { $0.waiting != nil }.sorted { $0.serial > $1.serial }
     if running[.demand, default: 0] < 4 {
       for reader in waiting {
         if let job = job(reader.entry, from: reader.chunk, run: Self.demandRun, .demand) { return job }
@@ -355,15 +387,25 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     while let job = nextJob() { start(job) }
   }
 
-  /// Moves the spot to `reader` and gives it the link: everything else stops, unless it is about to reach it.
+  /// Moves the spot to `reader` and gives it the link: everything else stops, unless it is about to reach it or fetches
+  /// what comes right after.
   private func jump(_ reader: Reader) {
-    spot = Spot(entry: reader.entry, start: reader.chunk, position: reader.chunk, serial: reader.serial, sought: seeking)
-    seeking = false
+    let start = reader.chunk
+    var position = start
+    // Back to the keyframe, from the target the player asked for first.
+    if let spot, seeking, spot.seek == seeks, spot.entry === reader.entry, isJustBefore(reader, spot) {
+      position = spot.position
+    }
+    let here = Spot(reader, position: position, seek: seeking ? seeks : nil)
+    spot = here
+    let runway = start..<here.runway
+    let pieces = readers.values.filter { $0.brief && $0.waiting != nil }.map(\.chunk)
     for transfer in transfers.values {
-      let arriving = transfer.offset / Self.chunkSize
-      if transfer.job.entry === reader.entry, transfer.job.chunks.contains(reader.chunk), arriving >= reader.chunk - 2 {
-        continue
-      }
+      let arriving = min(transfer.offset / Self.chunkSize, transfer.job.chunks.upperBound)
+      let left = arriving..<transfer.job.chunks.upperBound
+      let isNext = left.overlaps(runway) && arriving >= start - 2
+      let isPiece = left.count <= Self.demandRun && pieces.contains(where: left.contains)
+      if transfer.job.entry === reader.entry, isNext || isPiece { continue }
       abandon(transfer)
     }
   }
@@ -380,16 +422,25 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
 
   /// A newer reader somewhere else is at a new spot, unless it only picks up a cached piece. Once the player has sought
   /// in a file only its next seek moves the spot: AVPlayer also goes back to fill the gap it left before the seek, with
-  /// requests that look the same.
+  /// requests that look the same. Until the seek lands it can still turn out to start earlier, at a keyframe; the gap
+  /// differs in that it carries on from bytes already here.
   private func isJump(_ reader: Reader) -> Bool {
     guard let spot else { return true }
     guard reader.serial > spot.serial, reader.waiting != nil || reader.sent >= 2 else { return false }
-    return reader.entry !== spot.entry || seeking || !spot.sought
+    guard reader.entry === spot.entry, spot.seek != nil else { return true }
+    guard seeking else { return false }
+    let isGap = reader.chunk > 0 && !isFree(reader.entry, reader.chunk - 1)
+    return spot.seek != seeks || isJustBefore(reader, spot) || !reader.brief && !isGap
+  }
+
+  private func isJustBefore(_ reader: Reader, _ spot: Spot) -> Bool {
+    (reader.chunk...reader.chunk + Self.near).contains(spot.start)
   }
 
   private func follow(_ reader: Reader) {
     if var here = spot, here.holds(reader.entry, reader.chunk) {
       here.position = max(here.position, reader.chunk)
+      if seeking, here.seek == seeks { here.extendRunway() }
       here.serial = max(here.serial, reader.serial)
       here.readAt = Date()
       spot = here
@@ -601,7 +652,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     let range = rangeLine.flatMap(Self.parseRange)
     entry.lastUsed = Date()
     lastSerial += 1
-    let reader = Reader(entry: entry, serial: lastSerial, chunk: (range?.start ?? 0) / Self.chunkSize)
+    let reader = Reader(entry: entry, serial: lastSerial, chunk: (range?.start ?? 0) / Self.chunkSize,
+                        last: range?.end.map { $0 / Self.chunkSize })
     readers[reader.serial] = reader
     connection.stateUpdateHandler = { [weak self] state in
       switch state {
