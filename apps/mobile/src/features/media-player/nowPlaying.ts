@@ -100,6 +100,14 @@ export function useNowPlayingIsPlaying(): boolean {
   return useSyncExternalStore(subscribeShuttleEngine, () => shuttleEngineState()?.playing === true);
 }
 
+/** Whether it is meant to play but waits for data, as just after a seek to a part that isn't loaded. */
+export function useNowPlayingIsBuffering(): boolean {
+  return useSyncExternalStore(subscribeShuttleEngine, () => {
+    const state = shuttleEngineState();
+    return state !== null && state.playing && state.buffering;
+  });
+}
+
 /** The current video's width over its height; null until it has loaded. */
 export function useNowPlayingAspect(): number | null {
   return useSyncExternalStore(subscribeShuttleEngine, () => {

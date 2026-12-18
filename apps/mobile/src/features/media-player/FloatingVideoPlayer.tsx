@@ -1,7 +1,7 @@
 import { NavigationContainerRefContext } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
@@ -41,6 +41,7 @@ import {
   toggleNowPlaying,
   useNowPlaying,
   useNowPlayingAspect,
+  useNowPlayingIsBuffering,
   useNowPlayingIsPlaying,
   type NowPlayingItem,
 } from "./nowPlaying";
@@ -107,6 +108,7 @@ function FloatingPicture(props: {
   const { item, window, corner, onCorner } = props;
   const gt = useGT();
   const playing = useNowPlayingIsPlaying();
+  const buffering = useNowPlayingIsBuffering();
   const aspect = useNowPlayingAspect();
   const insets = useSafeAreaInsets();
   const surroundings = useSyncExternalStore(
@@ -177,12 +179,16 @@ function FloatingPicture(props: {
           label={playing ? gt`Pause` : gt`Play`}
           onPress={toggleNowPlaying}
         >
-          <SymbolView
-            name={playing ? "pause.fill" : "play.fill"}
-            size={17}
-            tintColor="#ffffff"
-            type="monochrome"
-          />
+          {buffering ? (
+            <ActivityIndicator color="#ffffff" />
+          ) : (
+            <SymbolView
+              name={playing ? "pause.fill" : "play.fill"}
+              size={17}
+              tintColor="#ffffff"
+              type="monochrome"
+            />
+          )}
         </PictureButton>
         <PictureButton
           side="right"
