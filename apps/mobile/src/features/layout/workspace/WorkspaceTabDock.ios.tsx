@@ -1,6 +1,6 @@
 import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
-import { useEffect } from "react";
+import { use, useEffect, useState } from "react";
 import { View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from "react-native";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { nativeSidebarColumnWidth } from "../../../lib/layout";
@@ -10,7 +10,9 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
-import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
+import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
+import { useFloatingObstacle } from "../../media-player/floatingPlayerSurroundings";
 import { publishWorkspaceDockFrame, type WorkspaceDockFrame } from "./workspaceDockFrame";
 
 const NativeSidebarTabBar = requireNativeView<
@@ -62,6 +64,20 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const inWindow = props.placement === "window";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets the window bar's frame when it goes, so nothing stays lined up with it
   useEffect(() => (inWindow ? () => publishWorkspaceDockFrame(null) : undefined), [inWindow]);
+  const [bar, setBar] = useState<WorkspaceDockFrame | null>(null);
+  const sidebarShown = useWorkspacePaneState().panes.primarySidebarVisible;
+  const slotActive = use(NativeWorkspaceTabActivityContext)?.active !== false;
+  // Each retained tab's sidebar draws its own bar; only the shown one is in the floating video's way.
+  useFloatingObstacle(
+    bar !== null && (inWindow || (sidebarShown && slotActive))
+      ? {
+          left: bar.left,
+          right: bar.right,
+          height: bar.windowHeight - bar.top,
+          keyboardOverlap: null,
+        }
+      : null,
+  );
   return (
     <View
       pointerEvents="box-none"
@@ -88,12 +104,11 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         composeLabel={compose?.label ?? ""}
         compact={compact}
         onCompose={() => onCompose?.()}
-        onBarLayout={
-          inWindow
-            ? ({ nativeEvent: { left, top, height, right, windowWidth, windowHeight } }) =>
-                publishWorkspaceDockFrame({ left, top, height, right, windowWidth, windowHeight })
-            : undefined
-        }
+        onBarLayout={({ nativeEvent: { left, top, height, right, windowWidth, windowHeight } }) => {
+          const frame = { left, top, height, right, windowWidth, windowHeight };
+          setBar(frame);
+          if (inWindow) publishWorkspaceDockFrame(frame);
+        }}
         onSelectionChange={({ nativeEvent }) => {
           const tab = tabs.find((candidate) => candidate === nativeEvent.tab);
           if (tab) selectTab(tab);

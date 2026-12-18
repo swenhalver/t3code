@@ -60,6 +60,7 @@ import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } fro
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { ShuttleDarkCarryOver } from "./features/media-player/ShuttleDarkCarryOver";
+import { FloatingVideoPlayer } from "./features/media-player/FloatingVideoPlayer";
 import { installNowPlayingNavigation } from "./features/media-player/nowPlaying";
 import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
@@ -408,6 +409,7 @@ function AppContent() {
                   theme={navigationTheme}
                   onStateChange={handleNavigationStateChange}
                 />
+                <FloatingVideoPlayer />
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <AccountSheetHost />

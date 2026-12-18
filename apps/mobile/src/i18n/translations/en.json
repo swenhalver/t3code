@@ -13993,5 +13993,9 @@
   "98df1b95e2596121": "Could not load this video. Check the connection and try again.",
   "6e072c075c6477db": "Now playing",
   "46d5006330847bfc": "Opens the thread it is playing from",
-  "00a2c525ac8716c9": "Stop and close"
+  "00a2c525ac8716c9": "Stop and close",
+  "3844733e01059d7e": "Move to the top left",
+  "e86f617d94f960a5": "Move to the top right",
+  "e5ffc33f6f666cb5": "Move to the bottom left",
+  "ca5549eb60cb497d": "Move to the bottom right"
 }

@@ -95,6 +95,21 @@ export function useNowPlaying(): NowPlayingItem | null {
   return useSyncExternalStore(store.subscribe, store.item);
 }
 
+/** Whether the current item plays, without a render for every tick of its clock. */
+export function useNowPlayingIsPlaying(): boolean {
+  return useSyncExternalStore(subscribeShuttleEngine, () => shuttleEngineState()?.playing === true);
+}
+
+/** The current video's width over its height; null until it has loaded. */
+export function useNowPlayingAspect(): number | null {
+  return useSyncExternalStore(subscribeShuttleEngine, () => {
+    const state = shuttleEngineState();
+    return state !== null && state.width > 0 && state.height > 0
+      ? state.width / state.height
+      : null;
+  });
+}
+
 export function useNowPlayingProgress(): NowPlayingProgress {
   const current = useNowPlaying();
   const state = useShuttleEngine(current?.key ?? null);

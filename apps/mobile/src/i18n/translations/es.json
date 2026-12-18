@@ -14226,5 +14226,9 @@
   "98df1b95e2596121": "No se pudo cargar este vídeo. Comprueba la conexión e inténtalo de nuevo.",
   "6e072c075c6477db": "Reproduciendo ahora",
   "46d5006330847bfc": "Abre el hilo desde el que se reproduce",
-  "00a2c525ac8716c9": "Detener y cerrar"
+  "00a2c525ac8716c9": "Detener y cerrar",
+  "3844733e01059d7e": "Mover arriba a la izquierda",
+  "e86f617d94f960a5": "Mover arriba a la derecha",
+  "e5ffc33f6f666cb5": "Mover abajo a la izquierda",
+  "ca5549eb60cb497d": "Mover abajo a la derecha"
 }
