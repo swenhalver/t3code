@@ -166,6 +166,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
 
   /// Called with the loopback URL of a file a player waits for that cannot be loaded.
   var onFailure: ((URL) -> Void)?
+  /// Called with the loopback URL of a file whose bytes arrive again after failed requests.
+  var onRecovery: ((URL) -> Void)?
 
   override private init() {
     directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -559,6 +561,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       if chunkStart >= transfer.begin, min(chunkStart + Self.chunkSize, size) <= transfer.offset,
          entry.have.insert(index).inserted {
         entry.failures = 0
+        if entry.failingSince != nil, let url = URL(string: Self.address(entry, port: port)) { onRecovery?(url) }
         entry.failingSince = nil
         for reader in readers.values where reader.entry === entry && reader.chunk == index {
           let done = reader.waiting

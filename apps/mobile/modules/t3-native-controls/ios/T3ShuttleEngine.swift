@@ -28,6 +28,8 @@ final class T3ShuttleEngine: NSObject {
 
   /// A seek that lands sooner than this shows no buffering.
   private static let seekGrace: TimeInterval = 0.25
+  /// A seek that waited this long for its bytes starts over with a new player item.
+  private static let staleSeek: TimeInterval = 8
 
   let player = AVPlayer()
   private(set) var item: Item?
@@ -70,6 +72,9 @@ final class T3ShuttleEngine: NSObject {
     T3MediaProxy.shared.onFailure = { url in
       DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.lost(url) } }
     }
+    T3MediaProxy.shared.onRecovery = { url in
+      DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.recovered(url) } }
+    }
     timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { _ in
       MainActor.assumeIsolated { T3ShuttleEngine.shared.tick() }
     }
@@ -89,18 +94,26 @@ final class T3ShuttleEngine: NSObject {
     guard let text = info["url"] as? String, let url = URL(string: text) else { return }
     close()
     item = Item(key: key, url: url, title: title, kind: info["kind"] as? String ?? "video")
-    generation += 1
     rate = Float(max(0.25, min(16, info["rate"] as? Double ?? 1)))
     loop = false
     dark = false
     apply(info)
     pendingStart = (max(0, info["t"] as? Double ?? 0), info["play"] as? Bool == true)
-    let playerItem = AVPlayerItem(asset: AVURLAsset(url: url))
-    playerItem.audioTimePitchAlgorithm = .timeDomain
-    player.replaceCurrentItem(with: playerItem)
+    open(url)
     #if !targetEnvironment(simulator)
     player.isMuted = false
     #endif
+    registerCommands()
+    for surface in surfaces.allObjects { surface.engineChanged() }
+    changed()
+  }
+
+  /// Puts a new player item in the player; `pendingStart` says where it starts and whether it plays.
+  private func open(_ url: URL) {
+    generation += 1
+    let playerItem = AVPlayerItem(asset: AVURLAsset(url: url))
+    playerItem.audioTimePitchAlgorithm = .timeDomain
+    player.replaceCurrentItem(with: playerItem)
     let generation = generation
     itemObservations = [
       playerItem.observe(\.status, options: [.initial, .new]) { _, _ in
@@ -110,14 +123,12 @@ final class T3ShuttleEngine: NSObject {
         DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.changed() } }
       },
     ]
+    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     endObserver = NotificationCenter.default.addObserver(
       forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main
     ) { _ in
       MainActor.assumeIsolated { T3ShuttleEngine.shared.reachedEnd(generation) }
     }
-    registerCommands()
-    for surface in surfaces.allObjects { surface.engineChanged() }
-    changed()
   }
 
   /// The deck's and the now-playing bar's commands for `key` (ignored for any other item).
@@ -331,6 +342,16 @@ final class T3ShuttleEngine: NSObject {
   private func lost(_ url: URL) {
     guard item?.url == url else { return }
     unreachable = true
+    changed()
+  }
+
+  /// AVPlayer can come out of a seek that waited long for its bytes with the sound going and the picture still for good,
+  /// or only after 30 s. A new player item has neither problem.
+  private func recovered(_ url: URL) {
+    guard item?.url == url, pendingStart == nil, let seekTarget,
+          seekStarted.timeIntervalSinceNow < -Self.staleSeek else { return }
+    pendingStart = (seekTarget, player.timeControlStatus != .paused)
+    open(url)
     changed()
   }
 
