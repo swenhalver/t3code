@@ -37,6 +37,10 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
+import { closeNowPlaying } from "../media-player/nowPlaying";
+import { NowPlayingFooter } from "../media-player/NowPlayingBar";
+import { ThreadMediaScreen } from "../media-player/ThreadMediaScreen";
+import { audioPlayerKey, mediaPlayerKey } from "../../lib/mediaPlayerSource";
 import { EpubFilePreview } from "./EpubFilePreview";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -242,6 +246,8 @@ function FileContent(props: {
   readonly previewFailure: AssetUrlFailureReason | null;
   readonly onRetryPreview: () => void;
   readonly videoSource: MediaVideoPreviewSource | null;
+  /** The Shuttle player's key for a video or audio file: the file's own, so it plays on past this screen. */
+  readonly playerKey?: string;
   readonly mediaSource?: MediaActionsSource;
   readonly resolveVideoUri: () => Promise<string | null>;
   readonly fileContents: string | null;
@@ -292,6 +298,7 @@ function FileContent(props: {
       <WorkspaceFileVideoPreview
         name={basename(props.relativePath)}
         thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
+        playerKey={props.playerKey}
         uri={props.previewUri}
         source={props.videoSource}
         resolvePlaybackUri={props.resolveVideoUri}
@@ -303,7 +310,12 @@ function FileContent(props: {
     return props.previewUri === null ? (
       <FilePreviewLoading message={gt`Loading file...`} />
     ) : (
-      <AudioFilePreview uri={props.previewUri} onRetry={props.onRetryPreview} />
+      <AudioFilePreview
+        uri={props.previewUri}
+        title={basename(props.relativePath)}
+        playerKey={props.playerKey}
+        onRetry={props.onRetryPreview}
+      />
     );
   }
 
@@ -646,11 +658,24 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         />
         <FilesToolbarBottomFade />
       </ScreenContent>
+      <NowPlayingFooter />
     </View>
   );
 }
 
 export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
+  const { environmentId, threadId } = props.route.params;
+  return (
+    <ThreadMediaScreen
+      environmentId={EnvironmentId.make(environmentId)}
+      threadId={threadId ?? null}
+    >
+      <ThreadFileView {...props} />
+    </ThreadMediaScreen>
+  );
+}
+
+function ThreadFileView(props: ThreadFileRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -840,6 +865,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           actionsSource: mediaSource,
         }
       : null;
+  const playerKey =
+    videoSource === null
+      ? undefined
+      : isVideoFile
+        ? mediaPlayerKey(videoSource)
+        : isAudioFile
+          ? audioPlayerKey({ ...videoSource, kind: "document" })
+          : undefined;
   const previewUri =
     assetPreviewUri === null || previewRevision === 0
       ? assetPreviewUri
@@ -1085,6 +1118,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             icon: "arrow.clockwise",
             inline: false,
             onPress: async () => {
+              // The player holds the file as it was; the next play loads it again, at the same place.
+              if (playerKey !== undefined) closeNowPlaying(playerKey);
               if (isVideoFile || isAudioFile || isEpubFile) await assetPreview.refresh();
               setPreviewRevision((current) => current + 1);
             },
@@ -1212,6 +1247,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
           onRetryPreview={handleRetryPreview}
           videoSource={videoSource}
+          playerKey={playerKey}
           mediaSource={mediaSource}
           resolveVideoUri={assetPreview.refresh}
           fileContents={fileContents}

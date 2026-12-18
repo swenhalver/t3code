@@ -26,6 +26,7 @@ import {
 
 import { MediaPreviewHeader } from "../../components/MediaPreviewHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import { mediaPlaybackUrl } from "../../lib/mediaProxy";
@@ -35,7 +36,9 @@ import {
   videoFullscreenOrientation,
 } from "../../lib/videoFullscreenOrientation";
 import { useMediaActions } from "../../state/mediaActions";
-import { showNowPlaying } from "./nowPlaying";
+import { closeNowPlaying, nameNowPlaying } from "./nowPlaying";
+import { playerStart } from "./nowPlayingState";
+import { viewerExits } from "./nowPlayingStore";
 import { formatSpeed, ShuttleCenterRow, ShuttleDeck, shuttleClock } from "./ShuttleDeck";
 import { saveShuttleDark, useShuttleDark } from "./shuttleDark";
 import {
@@ -79,6 +82,11 @@ export interface ShuttlePlayerProps {
   readonly actionsSource?: MediaActionsSource;
   /** Identifies the file across re-signed URLs: the native player's key (defaults to the URL sans query). */
   readonly cacheKey?: string;
+  /**
+   * What the media cache files it under (default: the player's key). A viewer opened on a file that may have been
+   * written again since passes its own, so it never plays the old file's bytes.
+   */
+  readonly streamKey?: string;
   /** A fresh URL for Retry (a signed URL may have expired). */
   readonly resolveUri?: () => Promise<string | null>;
   readonly onPlaybackStart?: () => void;
@@ -90,7 +98,7 @@ export interface ShuttlePlayerProps {
 }
 
 /** Signed URLs differ per mint; the file is the URL without its query and fragment. */
-function shuttleCacheKey(uri: string) {
+export function shuttleCacheKey(uri: string) {
   return uri.replace(/[?#].*$/, "");
 }
 
@@ -113,7 +121,6 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const gt = useGT();
   const scope = useContext(ShuttleThreadScopeContext);
   const messageId = useContext(ThreadMediaMessageContext);
-  const threadId = scope?.threadId ?? null;
   const key = props.cacheKey ?? shuttleCacheKey(props.uri);
   const live = useShuttleEngine(key);
   const skip = useShuttleSkip();
@@ -129,17 +136,32 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     setUri(props.uri);
   }
   // Through the cache the URL stays the same per file; asking again only updates the cache's upstream.
-  const playbackUrl = useMemo(() => {
-    const base = uri.replace(/#.*$/, "");
-    return mediaPlaybackUrl(key, base);
-  }, [key, uri]);
+  const streamKey = props.streamKey ?? key;
+  const playbackUrl = useMemo(
+    () => mediaPlaybackUrl(streamKey, uri.replace(/#.*$/, "")),
+    [streamKey, uri],
+  );
   const identity = useMemo(() => shuttleMediaIdentity(props.uri), [props.uri]);
   const [meta, setMeta] = useState<{ aspect: number | null; d: number }>({ aspect: null, d: 0 });
   const [retrying, setRetrying] = useState(false);
   const failed = live?.error === true && !retrying;
 
+  const name = () =>
+    nameNowPlaying({
+      key,
+      uri: props.uri,
+      kind: props.kind,
+      title: props.title,
+      environmentId: scope?.environmentId ?? props.environmentId ?? null,
+      threadId: scope?.threadId ?? null,
+      threadTitle: scope?.threadTitle ?? null,
+      projectTitle: scope?.projectTitle ?? null,
+      messageId,
+      scope,
+    });
   const load = (play: boolean, at?: number) => {
     if (play) props.onPlaybackStart?.();
+    name();
     shuttleLoad(key, {
       url: playbackUrl,
       title: props.title,
@@ -156,6 +178,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     else if (live.playing) command(key, "pause");
     else {
       props.onPlaybackStart?.();
+      name();
       command(key, "play");
     }
   };
@@ -163,14 +186,18 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     setRetrying(true);
     const next = props.resolveUri ? await props.resolveUri().catch(() => null) : uri;
     if (next !== null && next !== uri) setUri(next);
-    if (next !== null) mediaPlaybackUrl(key, next.replace(/#.*$/, ""));
+    if (next !== null) mediaPlaybackUrl(streamKey, next.replace(/#.*$/, ""));
     load(true);
     setRetrying(false);
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts playback once for an autoplaying player, unless its file already plays
   useEffect(() => {
-    if (props.autoPlay === true && shuttleEngineState()?.key !== key) load(true);
+    if (props.autoPlay !== true) return;
+    const start = playerStart(shuttleEngineState(), key, props.fullscreen === true);
+    if (start === "reload") closeNowPlaying(key);
+    if (start === "keep") name();
+    else load(true);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per player
   }, []);
   const pauseWhen = props.paused === true;
@@ -198,27 +225,6 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reports changes only
   }, [playing]);
 
-  // Playing from a thread: the now-playing bar shows it on every screen, this thread included, until it is closed.
-  const show = useEffectEvent(() => {
-    if (props.fullscreen === true || scope === null || threadId === null) return;
-    showNowPlaying({
-      key,
-      uri: props.uri,
-      kind: props.kind,
-      title: props.title,
-      environmentId: scope.environmentId,
-      threadId,
-      threadTitle: scope.threadTitle ?? null,
-      projectTitle: scope.projectTitle ?? null,
-      messageId,
-      scope,
-    });
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- names this player's file for the now-playing bar once it plays
-  useEffect(() => {
-    if (playing) show();
-  }, [playing]);
-
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const fullscreen = props.fullscreen === true;
   const screen = useWindowDimensions();
@@ -228,7 +234,8 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const [shown, setShown] = useState(true);
   const [panelOpen, setPanelOpen] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const controlsUp = shown || !playing || panelOpen;
+  // Audio has no picture to tap them back on.
+  const controlsUp = shown || !playing || panelOpen || !video;
   const arm = useEffectEvent(() => {
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = null;
@@ -352,7 +359,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       skip={skip}
       floating={floating}
       fullscreen={fullscreen}
-      rotatable={canRotateFullscreenVideo}
+      rotatable={video && canRotateFullscreenVideo}
       onPlayPause={() => {
         wake();
         playPause();
@@ -438,6 +445,14 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
         ) : null}
       </View>
     </View>
+  ) : fullscreen ? (
+    <View
+      className="flex-1 items-center justify-center"
+      style={floating ? { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } : null}
+    >
+      {surface}
+      <SymbolView name="waveform" size={72} tintColor="#ffffff" type="monochrome" />
+    </View>
   ) : (
     surface
   );
@@ -463,10 +478,12 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const fullscreenPlayer = fullscreenOpen ? (
     <ShuttleFullscreen
       uri={uri}
+      kind={props.kind}
       title={props.title}
       environmentId={props.environmentId ?? null}
       actionsSource={props.actionsSource}
       cacheKey={key}
+      streamKey={props.streamKey}
       resolveUri={props.resolveUri}
       autoPlay={false}
       onExit={() => setFullscreenOpen(false)}
@@ -612,21 +629,29 @@ function ModalInsets(props: { readonly children: (insets: EdgeInsets) => ReactNo
 export function ShuttleFullscreen(props: {
   /** Null while the file's URL is being minted. */
   readonly uri: string | null;
+  readonly kind: ShuttlePlayerKind;
   readonly failed?: boolean;
   readonly title: string;
   readonly environmentId: string | null;
   readonly actionsSource?: MediaActionsSource;
-  readonly cacheKey?: string;
+  readonly cacheKey: string;
+  readonly streamKey?: string;
   readonly resolveUri?: () => Promise<string | null>;
-  /** Starts playing unless its file already plays (default true: a video tile opened full screen). */
+  /** Starts playing unless its file already plays (default true: a link or tile opened full screen). */
   readonly autoPlay?: boolean;
+  /** Leaves the viewer; the file plays on (or stays paused) in the now-playing bar unless × closed it. */
   readonly onExit: () => void;
 }) {
   const gt = useGT();
   const screen = useWindowDimensions();
   const landscape = screen.width > screen.height;
-  const close = () => props.onExit();
-  const media = useMediaActions(props.actionsSource, close);
+  const video = props.kind === "video";
+  const { close, minimize } = viewerExits({
+    key: props.cacheKey,
+    closePlayer: closeNowPlaying,
+    onExit: props.onExit,
+  });
+  const media = useMediaActions(props.actionsSource, minimize);
   const [chrome] = useState(() => new Animated.Value(1));
   const [chromeShown, setChromeShown] = useState(true);
   const showChrome = (visible: boolean) => {
@@ -685,7 +710,7 @@ export function ShuttleFullscreen(props: {
       <MediaPreviewHeader
         title={props.title}
         media={media}
-        closeAccessibilityLabel={gt`Close video`}
+        closeAccessibilityLabel={gt`Close player`}
         onClose={close}
       />
     </Animated.View>
@@ -697,7 +722,7 @@ export function ShuttleFullscreen(props: {
       animationType="fade"
       presentationStyle="fullScreen"
       supportedOrientations={["portrait", "landscape-left", "landscape-right"]}
-      onRequestClose={close}
+      onRequestClose={minimize}
       statusBarTranslucent
     >
       {/* A Modal is its own window: its insets follow its rotation only with a provider inside it. */}
@@ -717,28 +742,33 @@ export function ShuttleFullscreen(props: {
                 {props.uri !== null ? (
                   <ShuttlePlayer
                     uri={props.uri}
-                    kind="video"
+                    kind={props.kind}
                     title={props.title}
                     environmentId={props.environmentId}
                     layout="fill"
                     fullscreen
                     autoPlay={props.autoPlay !== false}
                     cacheKey={props.cacheKey}
+                    streamKey={props.streamKey}
                     paused={media.sharing}
                     resolveUri={props.resolveUri}
-                    onExitFullscreen={close}
+                    onExitFullscreen={minimize}
                     onControlsChange={showChrome}
                   />
                 ) : (
                   <View className="flex-1 items-center justify-center gap-3 px-6">
                     {props.failed ? (
                       <AppText className="text-center text-sm text-white/80">
-                        <T>Could not load this video. Check the connection and try again.</T>
+                        {video ? (
+                          <T>Could not load this video. Check the connection and try again.</T>
+                        ) : (
+                          <T>Audio unavailable</T>
+                        )}
                       </AppText>
                     ) : (
                       <AppActivityIndicator
                         color="#ffffff"
-                        accessibilityLabel={gt`Loading video`}
+                        accessibilityLabel={video ? gt`Loading video` : gt`Loading audio`}
                       />
                     )}
                   </View>

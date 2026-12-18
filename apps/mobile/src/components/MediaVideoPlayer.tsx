@@ -35,7 +35,8 @@ function ShuttleMediaVideo(props: {
   readonly onPlaybackStart?: () => void;
   readonly onPlaybackActivityChange?: (active: boolean) => void;
   readonly actionsSource?: MediaActionsSource;
-  readonly cacheKey?: string;
+  readonly cacheKey: string;
+  readonly streamKey: string;
 }) {
   const gt = useGT();
   const [uri, setUri] = useState<string | null>(props.resolvePlaybackUri ? null : props.uri);
@@ -84,6 +85,7 @@ function ShuttleMediaVideo(props: {
       onPlayingChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
       cacheKey={props.cacheKey}
+      streamKey={props.streamKey}
       style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
     />
   );
@@ -214,6 +216,8 @@ interface MediaVideoPlayerProps {
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly name: string;
   readonly thumbnailKey: string;
+  /** The Shuttle player's key for the file, where the poster's key is not the file's own (default: the poster's). */
+  readonly playerKey?: string;
   readonly thumbnailVisible?: boolean;
   /** Off screen: the native player pauses; the Shuttle player keeps playing (its row asks to stay mounted). */
   readonly visible?: boolean;
@@ -386,9 +390,10 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const [playbackUri, setPlaybackUri] = useState<string | null>(props.expanded ? props.uri : null);
   // Its sound played on after the thread was left: the player opens again to carry on from there.
   const nowPlaying = useNowPlaying();
+  const playerKey = props.playerKey ?? props.thumbnailKey;
   const threadId = useContext(ShuttleThreadScopeContext)?.threadId ?? null;
   const resuming =
-    !props.expanded && nowPlaying?.key === props.thumbnailKey && nowPlaying.threadId === threadId;
+    !props.expanded && nowPlaying?.key === playerKey && nowPlaying.threadId === threadId;
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && (props.expanded || resuming) && props.uri !== null)
     setPlaybackUri(props.uri);
@@ -444,7 +449,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       onPlaybackStart={props.onPlaybackStart}
       onPlaybackActivityChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
-      cacheKey={props.thumbnailKey}
+      cacheKey={playerKey}
+      streamKey={props.thumbnailKey}
     />
   ) : (
     <View

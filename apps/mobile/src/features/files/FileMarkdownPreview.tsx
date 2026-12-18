@@ -46,6 +46,8 @@ import {
   resolveWorkspaceFilePath,
 } from "./filePath";
 import { SourceFileSurface } from "./SourceFileSurface";
+import { shuttleEngineSupported } from "../media-player/shuttleEngine";
+import { audioPreviewSource } from "../../lib/mediaPlayerSource";
 
 interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
@@ -226,7 +228,12 @@ export function FileMarkdownPreview(props: {
       }
       return true;
     }
-    if (media.kind === "video") setExpandedVideo(media.source);
+    if (media.kind === "video") {
+      setExpandedVideo(media.source);
+      return true;
+    }
+    const audio = shuttleEngineSupported ? audioPreviewSource(media.source) : null;
+    if (audio !== null) setExpandedVideo(audio);
     else setExpandedFile(media.source);
     return true;
   };

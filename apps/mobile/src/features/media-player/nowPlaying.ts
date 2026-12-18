@@ -13,11 +13,8 @@ import {
   useShuttleEngine,
 } from "./shuttleEngine";
 import type { ShuttlePlayerKind, ShuttleThreadScope } from "./shuttlePlayerHost";
-import {
-  nowPlayingAfterEngine,
-  nowPlayingAfterStart,
-  nowPlayingTitleAction,
-} from "./nowPlayingState";
+import { nowPlayingTitleAction } from "./nowPlayingState";
+import { createNowPlayingStore } from "./nowPlayingStore";
 
 /**
  * What the app's one native player (shuttleEngine) holds, named for the now-playing bar. The bar shows it on every
@@ -30,14 +27,15 @@ export interface NowPlayingItem {
   readonly uri: string;
   readonly kind: ShuttlePlayerKind;
   readonly title: string;
-  readonly environmentId: string;
-  readonly threadId: string;
+  readonly environmentId: string | null;
+  /** Null for media opened outside a thread (a pull request, a new task's draft). */
+  readonly threadId: string | null;
   readonly threadTitle: string | null;
   readonly projectTitle: string | null;
   /** The chat message holding the player, so the thread opens scrolled to it. */
   readonly messageId: string | null;
   /** The thread's player scope, so the card's full-screen player keeps its Dark mode. */
-  readonly scope: ShuttleThreadScope;
+  readonly scope: ShuttleThreadScope | null;
 }
 
 export interface NowPlayingProgress {
@@ -46,54 +44,27 @@ export interface NowPlayingProgress {
   readonly playing: boolean;
 }
 
-let item: NowPlayingItem | null = null;
-let openThread: ((item: NowPlayingItem, scrollOnly: boolean) => void) | null = null;
-const listeners = new Set<() => void>();
-
-function emit() {
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-// Another item took the player, or it stopped: the bar goes.
-subscribeShuttleEngine(() => {
-  if (nowPlayingAfterEngine(item, shuttleCurrentKey()) === null) clearNowPlaying();
+const store = createNowPlayingStore<NowPlayingItem>({
+  currentKey: shuttleCurrentKey,
+  close: shuttleClose,
+  subscribe: subscribeShuttleEngine,
 });
+let openThread: ((item: NowPlayingItem, scrollOnly: boolean) => void) | null = null;
 
-/** A thread's player started playing `next`: the bar shows it, on every screen, until it is closed or replaced. */
-export function showNowPlaying(next: NowPlayingItem) {
-  const shown = nowPlayingAfterStart(item, next, shuttleCurrentKey());
-  if (shown === item) return;
-  item = shown;
-  emit();
-}
-
-/** Stops it, hides the bar and clears the lock screen; its position is kept, so playing it again resumes there. */
-export function closeNowPlaying() {
-  if (item !== null) shuttleClose(item.key);
-  clearNowPlaying();
-}
+export const nameNowPlaying = store.name;
+export const closeNowPlaying = store.close;
+export const nowPlayingItem = store.item;
 
 export function toggleNowPlaying() {
+  const item = store.item();
   if (item === null) return;
   command(item.key, shuttleEngineState()?.playing === true ? "pause" : "play");
 }
 
 /** The bar's title on a screen for `hereThreadId`: scrolls to the source in its own thread, else opens that thread. */
 export function openNowPlayingThread(hereThreadId: string | null) {
+  const item = store.item();
   if (item !== null) openThread?.(item, nowPlayingTitleAction(item, hereThreadId) === "scroll");
-}
-
-function clearNowPlaying() {
-  if (item === null) return;
-  item = null;
-  emit();
 }
 
 /**
@@ -102,6 +73,7 @@ function clearNowPlaying() {
  */
 export function installNowPlayingNavigation(navigate: (href: string) => void) {
   const open = (next: NowPlayingItem, scrollOnly: boolean) => {
+    if (next.environmentId === null || next.threadId === null) return;
     if (next.messageId !== null) {
       requestThreadMessageJump(
         scopedThreadKey(EnvironmentId.make(next.environmentId), ThreadId.make(next.threadId)),
@@ -119,12 +91,8 @@ export function installNowPlayingNavigation(navigate: (href: string) => void) {
   };
 }
 
-export function nowPlayingItem(): NowPlayingItem | null {
-  return item;
-}
-
 export function useNowPlaying(): NowPlayingItem | null {
-  return useSyncExternalStore(subscribe, () => item);
+  return useSyncExternalStore(store.subscribe, store.item);
 }
 
 export function useNowPlayingProgress(): NowPlayingProgress {

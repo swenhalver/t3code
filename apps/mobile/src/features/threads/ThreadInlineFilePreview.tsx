@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { localAttachmentPreviewAtom } from "../../lib/localAttachmentPreview";
 import { filePreviewKey } from "../../lib/filePreviewGallery";
+import { audioPlayerKey } from "../../lib/mediaPlayerSource";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -374,7 +375,7 @@ function InlineShuttleAudio(
 ) {
   const gt = useGT();
   const { onPlaybackActivityChange } = props;
-  const cacheKey = JSON.stringify(["media-audio", filePreviewKey(props.source)]);
+  const cacheKey = audioPlayerKey(props.source);
   // Its sound played on after the thread was left: the player opens again to carry on from there.
   const threadId = useContext(ShuttleThreadScopeContext)?.threadId ?? null;
   const [uri, setUri] = useState<string | null>(() => {

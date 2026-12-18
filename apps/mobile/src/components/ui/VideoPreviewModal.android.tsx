@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { useLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
-import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresentation";
+import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import { type AttachPreviewFile, type MediaActionsSource } from "../../lib/mediaActionsSource";
 import {
@@ -15,6 +15,7 @@ import {
   type LocalVideoPreviewSource,
   type MediaVideoPreviewSource,
   type VideoPreviewSource,
+  videoPreviewKey,
 } from "../../lib/videoPreviewSource";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";

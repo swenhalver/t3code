@@ -23,6 +23,7 @@ import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { audioPlayerKey } from "../../lib/mediaPlayerSource";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentDocumentBody, nativeViewerKind } from "./AttachmentDocumentBody";
 
@@ -37,7 +38,7 @@ export type AttachmentFileRouteParams = {
   readonly htmlRender?: "1";
 };
 
-type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
+export type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
 
 export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const navigation = useNavigation();
@@ -268,6 +269,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
       <AttachmentDocumentBody
         document={document}
         name={params.name}
+        playerKey={
+          localAttachment === null && environmentId !== null
+            ? audioPlayerKey({ kind: "document", environmentId, resource })
+            : undefined
+        }
         environmentId={environmentId}
         htmlRender={params.htmlRender === "1"}
         nativeViewer={nativeViewer}

@@ -342,7 +342,7 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
         {props.fullscreen && props.rotatable ? (
           <DeckButton label={gt`Rotate`} icon="rotate.right" tone={tone} onPress={props.onRotate} />
         ) : null}
-        {props.kind === "video" && props.onFullscreen ? (
+        {props.onFullscreen ? (
           <DeckButton
             label={props.fullscreen ? gt`Exit full screen` : gt`Full screen`}
             icon={

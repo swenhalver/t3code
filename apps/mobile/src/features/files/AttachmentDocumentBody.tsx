@@ -35,6 +35,8 @@ export function AttachmentDocumentBody(props: {
     | "revision"
   >;
   readonly name: string;
+  /** The Shuttle player's key for an audio file (default: its URL). */
+  readonly playerKey?: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
@@ -93,7 +95,15 @@ export function AttachmentDocumentBody(props: {
   if (document.kind === "epub")
     return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        key={document.revision}
+        uri={document.uri}
+        title={props.name}
+        playerKey={props.playerKey}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender ? (
