@@ -54,6 +54,7 @@ import {
   shuttleLoad,
   shuttleSetSkip,
   useShuttleEngine,
+  useShuttleLeftAt,
 } from "./shuttleEngine";
 import {
   SHUTTLE_DEFAULT_DECK,
@@ -151,6 +152,13 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     [streamKey, uri],
   );
   const identity = useMemo(() => shuttleMediaIdentity(props.uri), [props.uri]);
+  // Another file has the player: this one still shows where it was left, as if only paused.
+  const left = useShuttleLeftAt(key, identity);
+  const [stillAt, setStillAt] = useState(
+    () => savedShuttlePosition(identity) ?? fragmentStart(props.uri),
+  );
+  const restsAt = live === null ? (left?.t ?? fragmentStart(props.uri)) : stillAt;
+  if (restsAt !== stillAt) setStillAt(restsAt);
   const [meta, setMeta] = useState<{ aspect: number | null; d: number }>({ aspect: null, d: 0 });
   const [retrying, setRetrying] = useState(false);
   const failed = live?.error === true && !retrying;
@@ -333,8 +341,8 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     }),
   );
 
-  const t = live?.t ?? 0;
-  const d = live && live.d > 0 ? live.d : meta.d;
+  const t = live?.t ?? left?.t ?? 0;
+  const d = live && live.d > 0 ? live.d : meta.d || (left?.d ?? 0);
   const aspect = live && live.width > 0 && live.height > 0 ? live.width / live.height : meta.aspect;
 
   const deck = (
@@ -359,6 +367,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       onJump={(direction) => {
         wake();
         if (live !== null) command(key, "skip", direction * skip);
+        else if (left !== null) load(false, Math.min(Math.max(0, t + direction * skip), d));
       }}
       onSeek={(next) => {
         wake();
@@ -390,7 +399,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       <ShuttleVideo
         playerKey={key}
         source={playbackUrl}
-        posterTime={savedShuttlePosition(identity) ?? fragmentStart(props.uri)}
+        posterTime={stillAt}
         inverted={video && dark}
         onMetadata={(event) => {
           const { width, height, duration } = event.nativeEvent;

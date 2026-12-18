@@ -547,10 +547,11 @@ final class T3ShuttleVideoView: ExpoView {
   private var posterTask: Task<Void, Never>?
   private var posterImage: CGImage?
   private var loadedSource: String?
+  private var film: (asset: AVURLAsset, duration: Double)?
 
   var playerKey = "" { didSet { if playerKey != oldValue { engineChanged() } } }
   var source = "" { didSet { if source != oldValue { loadSource() } } }
-  var posterTime = 0.0
+  var posterTime = 0.0 { didSet { if posterTime != oldValue { movePoster() } } }
   var inverted = false { didSet { if inverted != oldValue { drawPoster() } } }
   /// Fills the view, cropping the picture (the now-playing card's artwork), instead of fitting it.
   var fill = false {
@@ -605,10 +606,10 @@ final class T3ShuttleVideoView: ExpoView {
 
   private func loadSource() {
     posterTask?.cancel()
+    film = nil
     posterImage = nil
     poster.image = nil
     guard let url = URL(string: source), !source.isEmpty else { return }
-    let at = posterTime
     posterTask = Task { @MainActor [weak self] in
       let asset = AVURLAsset(url: url)
       guard let loaded = try? await asset.load(.duration, .tracks) else { return }
@@ -625,14 +626,33 @@ final class T3ShuttleVideoView: ExpoView {
       let seconds = duration.seconds.isFinite ? duration.seconds : 0
       self.onMetadata(["width": width, "height": height, "duration": seconds])
       guard width > 0 else { return }
-      let generator = AVAssetImageGenerator(asset: asset)
-      generator.appliesPreferredTrackTransform = true
-      generator.maximumSize = CGSize(width: 1280, height: 1280)
-      let time = CMTime(seconds: max(0.05, min(at, max(0, seconds - 0.1))), preferredTimescale: 600)
-      guard let still = try? await generator.image(at: time), !Task.isCancelled else { return }
-      self.posterImage = still.image
-      self.drawPoster()
+      self.film = (asset, seconds)
+      await self.takePoster()
     }
+  }
+
+  /// Another film took the player: the still becomes the frame this one was left at. The old one shows until then.
+  private func movePoster() {
+    guard film != nil else { return }
+    posterTask?.cancel()
+    posterTask = Task { @MainActor [weak self] in await self?.takePoster() }
+  }
+
+  private func takePoster() async {
+    guard let film else { return }
+    let generator = AVAssetImageGenerator(asset: film.asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: 1280, height: 1280)
+    if posterTime > 0 {
+      // By default any keyframe near the time will do, seconds away from where the film was left.
+      generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 10)
+      generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+    }
+    let at = max(0.05, min(posterTime, max(0, film.duration - 0.1)))
+    let time = CMTime(seconds: at, preferredTimescale: 600)
+    guard let still = try? await generator.image(at: time), !Task.isCancelled else { return }
+    posterImage = still.image
+    drawPoster()
   }
 
   private func drawPoster() {

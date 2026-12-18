@@ -8,8 +8,9 @@ import {
   isAudioSessionOwner,
   releaseAudioSession,
 } from "../../lib/audioSession";
-import { closeShuttlePosition, keepShuttlePosition } from "./shuttlePositions";
+import { closeShuttlePosition, keepShuttlePosition, shuttleLeftAt } from "./shuttlePositions";
 import { shuttlePlaybackChanged } from "./shuttlePositionSession";
+import type { ShuttlePosition } from "./shuttlePositionStore";
 
 /**
  * The Shuttle player's one native player (iOS, T3ShuttleEngine.swift): one AVPlayer plays the item, picture and sound,
@@ -221,4 +222,16 @@ export function useShuttleEngine(key: string | null, follow = true): ShuttleEngi
   return useSyncExternalStore(follow ? subscribeShuttleEngine : followNothing, () =>
     key !== null && state?.key === key ? state : null,
   );
+}
+
+/**
+ * Where `key`'s file was left while the engine holds another one, or none; null at its start. Without `identity`, the
+ * one it last loaded with. Null too while the same file plays under another key, whose clock would redraw this one.
+ */
+export function useShuttleLeftAt(key: string, identity?: string | null): ShuttlePosition | null {
+  return useSyncExternalStore(subscribeShuttleEngine, () => {
+    const file = identity ?? identities.get(key) ?? null;
+    if (state !== null && (state.key === key || identities.get(state.key) === file)) return null;
+    return shuttleLeftAt(file);
+  });
 }

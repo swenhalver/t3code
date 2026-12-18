@@ -29,6 +29,7 @@ import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
 import { isShuttlePlayableUri, servesLocalMedia } from "../../lib/mediaProxy";
 import { nowPlayingItem } from "../media-player/nowPlaying";
+import { useShuttleLeftAt } from "../media-player/shuttleEngine";
 import { ShuttleThreadScopeContext } from "../media-player/shuttleThreadScope";
 
 type PreviewProps = {
@@ -382,6 +383,7 @@ function InlineShuttleAudio(
     const playing = nowPlayingItem();
     return playing?.key === cacheKey && playing.threadId === threadId ? playing.uri : null;
   });
+  const left = useShuttleLeftAt(cacheKey);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const start = async () => {
@@ -424,9 +426,22 @@ function InlineShuttleAudio(
             <SymbolView name="play" size={18} tintColorClassName="accent-foreground" />
           </Pressable>
           <View className="min-w-0 flex-1 gap-2">
-            <View className="h-1 overflow-hidden rounded-full bg-subtle" />
+            <View className="h-1 overflow-hidden rounded-full bg-subtle">
+              {left !== null ? (
+                <View
+                  className="h-1 bg-foreground-muted"
+                  style={{ width: `${(left.t / left.d) * 100}%` }}
+                />
+              ) : null}
+            </View>
             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {error ? gt`Unavailable · tap play to retry` : loading ? gt`Loading…` : "--:--"}
+              {error
+                ? gt`Unavailable · tap play to retry`
+                : loading
+                  ? gt`Loading…`
+                  : left !== null
+                    ? `${timestamp(left.t)} / ${timestamp(left.d)}`
+                    : "--:--"}
             </Text>
           </View>
         </View>

@@ -6,9 +6,13 @@
 const POSITION_MIN = 3;
 const POSITION_CAP = 500;
 
-interface Saved {
+/** Where a file was left, and its length. */
+export interface ShuttlePosition {
   readonly t: number;
   readonly d: number;
+}
+
+interface Saved extends ShuttlePosition {
   readonly session: string;
 }
 
@@ -36,13 +40,19 @@ export function createShuttlePositionStore(session: () => string) {
       if (oldest !== undefined) saved.delete(oldest);
     }
   };
+  /** The same object until `identity` is kept again. */
+  const left = (identity: string | null): ShuttlePosition | null => {
+    const entry = identity === null ? undefined : saved.get(identity);
+    return entry === undefined || entry.session !== session() ? null : entry;
+  };
   return {
+    left,
     /** Where `identity` was left this session, or null to start from the beginning. */
     saved(identity: string | null, duration?: number): number | null {
-      const entry = identity === null ? undefined : saved.get(identity);
-      if (entry === undefined || entry.session !== session()) return null;
+      const entry = left(identity);
+      if (entry === null) return null;
       if (duration !== undefined && duration > 0 && Math.abs(entry.d - duration) > 1) return null;
-      return positionAction(entry.t, entry.d) === "keep" ? entry.t : null;
+      return entry.t;
     },
     keep,
     /** The player was closed at `t`: the next play resumes there. */
