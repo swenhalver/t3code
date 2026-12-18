@@ -66,7 +66,7 @@ const FLOATING: ShuttleTone = {
   accentBg: "bg-white",
   onAccent: "text-black",
   track: "bg-white/35",
-  panel: "bg-black/60",
+  panel: "bg-black/75",
   border: "border-white/30",
 };
 
@@ -161,6 +161,9 @@ function SeekBar(props: {
   );
 }
 
+/** What is open over the deck: the speed menu or the settings. */
+export type ShuttlePanel = "speed" | "settings";
+
 export interface ShuttleDeckProps {
   readonly kind: "video" | "audio";
   readonly t: number;
@@ -185,8 +188,8 @@ export interface ShuttleDeckProps {
   readonly onSkip: (seconds: number) => void;
   readonly onFullscreen?: () => void;
   readonly onRotate: () => void;
-  /** A panel (speed menu or settings) opened or closed: the controls stay up while one is open. */
-  readonly onPanelChange?: (open: boolean) => void;
+  readonly panel: ShuttlePanel | null;
+  readonly onPanel: (panel: ShuttlePanel | null) => void;
 }
 
 /** The Shuttle player's deck: the seek bar, then play, mute, time, speed, settings and full screen. */
@@ -194,15 +197,11 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
   const gt = useGT();
   const tone = props.floating ? FLOATING : THEMED;
   const [width, setWidth] = useState(0);
-  const [panel, setPanel] = useState<"speed" | "settings" | null>(null);
+  const { panel } = props;
   const [scrub, setScrub] = useState<number | null>(null);
   const [skipText, setSkipText] = useState<string | null>(null);
   const pills = width >= PILLS_MIN_WIDTH;
-  const toggle = (next: "speed" | "settings") => {
-    const value = panel === next ? null : next;
-    setPanel(value);
-    props.onPanelChange?.(value !== null);
-  };
+  const toggle = (next: ShuttlePanel) => props.onPanel(panel === next ? null : next);
   const commitSkip = () => {
     if (skipText === null) return;
     const value = normalizeShuttleSkip(Number(skipText));
@@ -237,7 +236,8 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
       className={`px-2 pb-1 ${props.floating ? "" : tone.panel}`}
     >
       {panel === "settings" ? (
-        <View className={`${card} gap-2 p-3`}>
+        // Claims its own touches: a tap between the settings must not count as a tap on the picture behind.
+        <View className={`${card} gap-2 p-3`} onStartShouldSetResponder={() => true}>
           <View className="flex-row items-center gap-2">
             <Text className={`flex-1 text-sm ${tone.text}`}>{gt`Skip`}</Text>
             <TextInput
