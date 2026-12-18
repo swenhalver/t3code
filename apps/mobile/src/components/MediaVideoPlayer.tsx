@@ -20,6 +20,8 @@ import { createAudioPlaybackSession } from "../lib/audioSession";
 import { InlineVideoPresence } from "../features/media-player/floatingPlayerSurroundings";
 import { ShuttlePlayer } from "../features/media-player/ShuttlePlayer";
 import { useNowPlaying } from "../features/media-player/nowPlaying";
+import { shuttleClock } from "../features/media-player/ShuttleDeck";
+import { useShuttleLeftAt } from "../features/media-player/shuttleEngine";
 import { ShuttleThreadScopeContext } from "../features/media-player/shuttleThreadScope";
 
 /**
@@ -397,6 +399,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const threadId = useContext(ShuttleThreadScopeContext)?.threadId ?? null;
   const resuming =
     !props.expanded && nowPlaying?.key === playerKey && nowPlaying.threadId === threadId;
+  const left = useShuttleLeftAt(playerKey);
   // Keep an opened player mounted while signing or reconnecting temporarily has no usable URL.
   if (playbackUri === null && (props.expanded || resuming) && props.uri !== null)
     setPlaybackUri(props.uri);
@@ -515,11 +518,24 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             )}
             {props.uri !== null && !props.unavailable ? (
               <AppText
-                className="absolute right-2 bottom-2 max-w-[75%] rounded bg-black/60 px-2 py-1 text-right text-xs text-white"
+                className="absolute right-2 bottom-2 max-w-[65%] rounded bg-black/60 px-2 py-1 text-right text-xs text-white"
                 numberOfLines={1}
               >
                 {props.name}
               </AppText>
+            ) : null}
+            {left !== null && !props.unavailable ? (
+              <>
+                <AppText className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-1 text-xs tabular-nums text-white">
+                  {`${shuttleClock(left.t)} / ${shuttleClock(left.d)}`}
+                </AppText>
+                <View className="absolute right-0 bottom-0 left-0 h-1 bg-white/40">
+                  <View
+                    className="h-1 bg-primary"
+                    style={{ width: `${(left.t / left.d) * 100}%` }}
+                  />
+                </View>
+              </>
             ) : null}
           </Pressable>
         </MediaActionsMenu>
