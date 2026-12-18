@@ -252,8 +252,8 @@ public final class T3NativeControlsModule: Module {
   }
 
   /// Full-screen video on iPhone: "open" lets the screen follow the device into landscape (rotation lock still holds it),
-  /// "rotate" turns it a quarter turn clockwise as the user sees it, skipping upside down (portrait, landscape right,
-  /// landscape left, portrait), and "close" returns to the app's portrait. Returns the orientation asked for.
+  /// "rotate" swaps portrait and landscape right, and "close" returns to the app's portrait. Landscape left is reached
+  /// only by turning the device; "rotate" leaves it for portrait too. Returns the orientation asked for.
   @JS
   @MainActor
   func videoFullscreenOrientation(action: String) async -> String {
@@ -262,7 +262,7 @@ public final class T3NativeControlsModule: Module {
     }
     T3WorkspaceOrientationSubscriber.videoFullscreen = action != "close"
     let target: UIInterfaceOrientationMask? = action == "rotate"
-      ? Self.clockwise(from: windowScene.effectiveGeometry.interfaceOrientation)
+      ? (windowScene.effectiveGeometry.interfaceOrientation.isLandscape ? .portrait : .landscapeRight)
       : action == "open" ? nil : .portrait
     for window in windowScene.windows {
       var controller = window.rootViewController
@@ -275,7 +275,7 @@ public final class T3NativeControlsModule: Module {
     windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { error in
       NSLog("T3NativeControls videoFullscreenOrientation(\(action)) failed: \(error)")
     }
-    return target == .landscapeRight ? "landscape-right" : target == .landscapeLeft ? "landscape-left" : "portrait"
+    return target == .landscapeRight ? "landscape-right" : "portrait"
   }
 
   /// The Shuttle player streams through a loopback cache (see T3MediaProxy); nil leaves the WebView on `url`.
@@ -292,15 +292,6 @@ public final class T3NativeControlsModule: Module {
   @JS
   func mediaProxyCancelPrefetch(key: String) {
     T3MediaProxy.shared.cancelPrefetch(key: key)
-  }
-
-  /// Landscape right is the picture turned a quarter clockwise from portrait (the device's top to the left).
-  private static func clockwise(from orientation: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
-    switch orientation {
-    case .landscapeRight: return .landscapeLeft
-    case .landscapeLeft: return .portrait
-    default: return .landscapeRight
-    }
   }
 
   @MainActor

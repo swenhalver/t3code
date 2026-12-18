@@ -17,8 +17,8 @@ export const canRotateFullscreenVideo =
   typeof controls?.videoFullscreenOrientation === "function";
 
 /**
- * The portrait-only iPhone app may turn while a full-screen video is open ("open"), turn a quarter clockwise on the
- * player's Rotate button even under the rotation lock ("rotate"), and returns to portrait when it closes ("close").
+ * The portrait-only iPhone app may turn while a full-screen video is open ("open"), swaps portrait and one sideways view
+ * on the player's Rotate button even under the rotation lock ("rotate"), and returns to portrait when it closes ("close").
  */
 export function videoFullscreenOrientation(action: "open" | "rotate" | "close") {
   if (!canRotateFullscreenVideo) return;
