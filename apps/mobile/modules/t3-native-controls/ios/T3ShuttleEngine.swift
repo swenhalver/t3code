@@ -26,6 +26,9 @@ final class T3ShuttleEngine: NSObject {
     let kind: String
   }
 
+  /// A seek that lands sooner than this shows no buffering.
+  private static let seekGrace: TimeInterval = 0.25
+
   let player = AVPlayer()
   private(set) var item: Item?
   private(set) var inBackground = UIApplication.shared.applicationState == .background
@@ -39,6 +42,7 @@ final class T3ShuttleEngine: NSObject {
   private var unreachable = false
   /// Where the last jump is headed while its seek runs, so quick skips add up.
   private var seekTarget: Double?
+  private var seekStarted = Date()
   private var pendingStart: (t: Double, play: Bool)?
   private var resumeAfterInterruption = false
   private var generation = 0
@@ -218,6 +222,7 @@ final class T3ShuttleEngine: NSObject {
     guard player.timeControlStatus != .waitingToPlayAtSpecifiedRate else { return true }
     guard let playerItem = player.currentItem, playerItem.status == .readyToPlay else { return false }
     guard let seekTarget else { return playerItem.isPlaybackBufferEmpty && !ended }
+    guard seekStarted.timeIntervalSinceNow < -Self.seekGrace else { return false }
     let target = CMTime(seconds: seekTarget, preferredTimescale: 600)
     return !playerItem.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(target) }
   }
@@ -271,6 +276,7 @@ final class T3ShuttleEngine: NSObject {
     guard let playerItem = player.currentItem else { return }
     let duration = seconds(of: playerItem.duration)
     let target = max(0, duration > 0 ? min(t, duration - 0.05) : t)
+    if seekTarget == nil { seekStarted = Date() }
     seekTarget = target
     ended = false
     unreachable = false
@@ -280,6 +286,9 @@ final class T3ShuttleEngine: NSObject {
       return changed()
     }
     T3MediaProxy.shared.seek(pending: true)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.seekGrace + 0.01) {
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.changed() }
+    }
     let generation = generation
     player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { done in
       DispatchQueue.main.async {
