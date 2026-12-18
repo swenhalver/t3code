@@ -41,6 +41,7 @@ import { closeNowPlaying, nameNowPlaying } from "./nowPlaying";
 import { playerStart } from "./nowPlayingState";
 import { viewerExits } from "./nowPlayingStore";
 import {
+  FLOATING_DECK_REACH,
   formatSpeed,
   ShuttleCenterRow,
   ShuttleDeck,
@@ -440,13 +441,14 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
         <View className="absolute top-0 right-0 left-0">{overlay.header}</View>
         {controlsUp ? (
           <View
-            className="absolute right-0 bottom-0 left-0 pt-9"
+            className="absolute right-0 bottom-0 left-0 pt-2"
             style={{
               paddingLeft: overlay.insets.left,
               paddingRight: overlay.insets.right,
-              paddingBottom: overlay.insets.bottom,
+              // The buttons sit on the safe area; their touch areas reach into it.
+              paddingBottom: Math.max(overlay.insets.bottom - FLOATING_DECK_REACH, 4),
               experimental_backgroundImage:
-                "linear-gradient(to top, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.65) 60%, rgba(0,0,0,0) 100%)",
+                "linear-gradient(to top, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.6) 75%, rgba(0,0,0,0) 100%)",
             }}
           >
             {deck}

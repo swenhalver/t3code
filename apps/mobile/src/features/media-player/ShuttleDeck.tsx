@@ -70,6 +70,13 @@ const FLOATING: ShuttleTone = {
   border: "border-white/30",
 };
 
+/**
+ * Floating over the picture, the seek line sits right above the buttons. So that neither takes the other's taps, the
+ * line's touch area reaches only up from there and the buttons' only down, by this much.
+ */
+export const FLOATING_DECK_REACH = 12;
+const FLOATING_SLOP = { top: 0, bottom: FLOATING_DECK_REACH, left: 4, right: 4 };
+
 /** Any SF Symbol (the Shuttle player runs on iOS only; Android never shows it). */
 const symbol = (name: string): AppSymbolName => ({ ios: name as SFSymbol, android: "bolt" });
 
@@ -78,6 +85,7 @@ function DeckButton(props: {
   readonly icon: string;
   readonly tone: ShuttleTone;
   readonly size?: number;
+  readonly floating?: boolean;
   readonly onPress: () => void;
   readonly active?: boolean;
 }) {
@@ -86,9 +94,9 @@ function DeckButton(props: {
       accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityState={props.active === undefined ? undefined : { expanded: props.active }}
-      hitSlop={4}
+      hitSlop={props.floating ? FLOATING_SLOP : 4}
       onPress={props.onPress}
-      className="h-10 w-9 items-center justify-center rounded-md active:opacity-60"
+      className={`${props.floating ? "h-8" : "h-10"} w-9 items-center justify-center rounded-md active:opacity-60`}
     >
       <SymbolView
         name={symbol(props.icon)}
@@ -104,6 +112,7 @@ function SeekBar(props: {
   readonly t: number;
   readonly d: number;
   readonly tone: ShuttleTone;
+  readonly floating: boolean;
   readonly onSeek: (t: number) => void;
   readonly onScrub: (t: number | null) => void;
 }) {
@@ -144,7 +153,7 @@ function SeekBar(props: {
       onLayout={(event: LayoutChangeEvent) => {
         width.current = event.nativeEvent.layout.width;
       }}
-      className="h-[34px] justify-center"
+      className={`h-[34px] ${props.floating ? "justify-end pb-[9px]" : "justify-center"}`}
       {...responder.panHandlers}
     >
       <View pointerEvents="none" className={`h-1 rounded-full ${props.tone.track}`}>
@@ -216,6 +225,7 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
         accessibilityRole="button"
         accessibilityLabel={gt`${{ speed: formatSpeed(rate) }} speed`}
         accessibilityState={{ selected: on }}
+        hitSlop={props.floating ? { top: 0, bottom: FLOATING_DECK_REACH } : undefined}
         onPress={() => {
           props.onRate(rate);
           if (panel === "speed") toggle("speed");
@@ -233,7 +243,7 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
   return (
     <View
       onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}
-      className={`px-2 pb-1 ${props.floating ? "" : tone.panel}`}
+      className={`px-2 ${props.floating ? "" : `pb-1 ${tone.panel}`}`}
     >
       {panel === "settings" ? (
         // Claims its own touches: a tap between the settings must not count as a tap on the picture behind.
@@ -286,23 +296,29 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
         t={props.t}
         d={props.d}
         tone={tone}
+        floating={props.floating}
         onSeek={props.onSeek}
         onScrub={(t) => {
           setScrub(t);
           props.onScrub(t);
         }}
       />
-      <View className="flex-row items-center">
+      <View
+        className="flex-row items-center"
+        style={props.floating ? { paddingBottom: FLOATING_DECK_REACH } : null}
+      >
         <DeckButton
           label={props.playing ? gt`Pause` : gt`Play`}
           icon={props.playing ? "pause.fill" : "play.fill"}
           tone={tone}
+          floating={props.floating}
           onPress={props.onPlayPause}
         />
         <DeckButton
           label={props.muted ? gt`Unmute` : gt`Mute`}
           icon={props.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
           tone={tone}
+          floating={props.floating}
           size={16}
           onPress={props.onMute}
         />
@@ -325,6 +341,7 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
             accessibilityLabel={gt`Playback speed ${{ speed: formatSpeed(props.rate) }}`}
             accessibilityState={{ expanded: panel === "speed" }}
             onPress={() => toggle("speed")}
+            hitSlop={props.floating ? { top: 0, bottom: FLOATING_DECK_REACH } : undefined}
             className={`h-8 min-w-10 items-center justify-center rounded-md px-1.5 ${speedOn ? tone.accentBg : ""}`}
           >
             <Text className={`font-t3-medium text-[13px] ${speedOn ? tone.onAccent : tone.text}`}>
@@ -336,11 +353,18 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
           label={gt`Settings`}
           icon="gearshape"
           tone={tone}
+          floating={props.floating}
           active={panel === "settings"}
           onPress={() => toggle("settings")}
         />
         {props.fullscreen && props.rotatable ? (
-          <DeckButton label={gt`Rotate`} icon="rotate.right" tone={tone} onPress={props.onRotate} />
+          <DeckButton
+            label={gt`Rotate`}
+            icon="rotate.right"
+            tone={tone}
+            floating={props.floating}
+            onPress={props.onRotate}
+          />
         ) : null}
         {props.onFullscreen ? (
           <DeckButton
@@ -351,6 +375,7 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
                 : "arrow.up.left.and.arrow.down.right"
             }
             tone={tone}
+            floating={props.floating}
             size={16}
             onPress={props.onFullscreen}
           />
