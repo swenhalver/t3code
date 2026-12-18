@@ -59,3 +59,8 @@ export function playerStart(
   if (engine?.key !== key) return "load";
   return viewer && !engine.playing ? "reload" : "keep";
 }
+
+/** The bar's height, the gap it keeps above the tab bar or composer, and how far it sits in from the composer's sides. */
+export const NOW_PLAYING_CARD_HEIGHT = 70;
+export const NOW_PLAYING_CARD_GAP = 8;
+export const NOW_PLAYING_COMPOSER_INSET = 12;

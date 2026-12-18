@@ -14232,5 +14232,6 @@
   "e5ffc33f6f666cb5": "Mover abajo a la izquierda",
   "ca5549eb60cb497d": "Mover abajo a la derecha",
   "9f1e8ebbd76b9bcb": "Minimizar a la barra de audio",
-  "15738faf1204212a": ["Mostrar ", ["title"], " en el minirreproductor"]
+  "15738faf1204212a": ["Mostrar ", ["title"], " en el minirreproductor"],
+  "f6ca8a7f98d4352c": "Acoplar al cuadro de mensaje"
 }

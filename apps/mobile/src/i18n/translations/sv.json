@@ -14089,5 +14089,6 @@
   "e5ffc33f6f666cb5": "Flytta till nedre vänstra hörnet",
   "ca5549eb60cb497d": "Flytta till nedre högra hörnet",
   "9f1e8ebbd76b9bcb": "Minimera till ljudfältet",
-  "15738faf1204212a": ["Visa ", ["title"], " i minispelaren"]
+  "15738faf1204212a": ["Visa ", ["title"], " i minispelaren"],
+  "f6ca8a7f98d4352c": "Docka vid meddelandefältet"
 }

@@ -1,3 +1,8 @@
+import {
+  NOW_PLAYING_CARD_GAP,
+  NOW_PLAYING_CARD_HEIGHT,
+  NOW_PLAYING_COMPOSER_INSET,
+} from "./nowPlayingState";
 import { SHUTTLE_DEFAULT_DECK } from "./shuttlePlayerHost";
 
 /**
@@ -7,6 +12,9 @@ import { SHUTTLE_DEFAULT_DECK } from "./shuttlePlayerHost";
 export type FloatingCorner = "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
 
 export const FLOATING_CORNERS = ["topLeft", "topRight", "bottomLeft", "bottomRight"] as const;
+
+/** Where the player rests: the pill also docks to a thread's composer, as the now-playing bar does elsewhere. */
+export type FloatingPlace = FloatingCorner | "dock";
 
 export interface FloatingSize {
   readonly width: number;
@@ -40,6 +48,8 @@ export interface FloatingGeometry {
   };
   readonly size: FloatingSize;
   readonly obstacles: ReadonlyArray<FloatingObstacle>;
+  /** The composer the pill can dock to; null on a screen without one, and for the mini player. */
+  readonly dock: FloatingObstacle | null;
 }
 
 export const FLOATING_MARGIN = 11;
@@ -77,7 +87,15 @@ export function floatingPlayerSize(aspect: number | null): FloatingSize {
 }
 
 /** What the mini player pinches into: the now-playing pill, as wide as a wide picture. */
-export const FLOATING_PILL_SIZE: FloatingSize = { width: PICTURE_WIDTH, height: 70 };
+export const FLOATING_PILL_SIZE: FloatingSize = {
+  width: PICTURE_WIDTH,
+  height: NOW_PLAYING_CARD_HEIGHT,
+};
+
+/** How far the pill's foot must reach over the composer to dock: past a bottom corner's place, 11 pt above it. */
+const DOCK_DEPTH = 24;
+/** A docked pill let go this close to where it was stays docked. */
+const UNDOCK_DISTANCE = 40;
 
 /** The most of the window's height a player at `corner` may take, above whatever is under it there. */
 function cornerRoom(geometry: FloatingGeometry, corner: FloatingCorner, keyboard: number): number {
@@ -154,6 +172,42 @@ export function cornerPosition(
   return { x, y: restY + size.height - now.height };
 }
 
+/** The docked pill's frame: exactly the now-playing bar's over that composer. */
+export function dockFrame(
+  geometry: FloatingGeometry,
+  dock: FloatingObstacle,
+  keyboard: number,
+): FloatingPoint & FloatingSize {
+  "worklet";
+  const foot = footUnder(0, [dock], dock.left, 1, keyboard) + NOW_PLAYING_CARD_GAP;
+  return {
+    x: dock.left + NOW_PLAYING_COMPOSER_INSET,
+    y: Math.max(
+      geometry.insets.top + FLOATING_MARGIN,
+      geometry.window.height - foot - NOW_PLAYING_CARD_HEIGHT,
+    ),
+    width: Math.max(0, dock.right - dock.left - 2 * NOW_PLAYING_COMPOSER_INSET),
+    height: NOW_PLAYING_CARD_HEIGHT,
+  };
+}
+
+/** The resting place for `place`. A docked pill still growing is `now` big, around the middle of its foot. */
+export function restPosition(
+  geometry: FloatingGeometry,
+  place: FloatingPlace,
+  keyboard: number,
+  now: FloatingSize,
+): FloatingPoint {
+  "worklet";
+  if (place !== "dock") return cornerPosition(geometry, place, keyboard, now);
+  if (geometry.dock === null) return cornerPosition(geometry, "bottomRight", keyboard, now);
+  const frame = dockFrame(geometry, geometry.dock, keyboard);
+  return {
+    x: frame.x + (frame.width - now.width) / 2,
+    y: frame.y + frame.height - now.height,
+  };
+}
+
 /** The corner a picture let go at `from` with `velocity` (points per second) springs to. */
 export function cornerAfterRelease(
   geometry: FloatingGeometry,
@@ -171,6 +225,52 @@ export function cornerAfterRelease(
   const isTop = y < (left.y + bottom.y) / 2;
   if (isTop) return isLeft ? "topLeft" : "topRight";
   return isLeft ? "bottomLeft" : "bottomRight";
+}
+
+/**
+ * Where a player let go goes: the corner cornerAfterRelease picks, or the dock for a pill held over the composer, or
+ * thrown at it nearer its middle than a bottom corner. Asked with no velocity, this is where it would go from here.
+ */
+export function placeAfterRelease(
+  geometry: FloatingGeometry,
+  keyboard: number,
+  release: {
+    /** Where it rested before the drag, and how far the finger has gone since. */
+    readonly from: FloatingPlace;
+    readonly moved: FloatingPoint;
+    readonly at: FloatingPoint;
+    readonly fingerX: number;
+    readonly velocity: FloatingPoint;
+  },
+): FloatingPlace {
+  "worklet";
+  const { at, moved, velocity } = release;
+  const { dock } = geometry;
+  if (dock === null) return cornerAfterRelease(geometry, keyboard, at, velocity);
+  const carryX = velocity.x * THROW_SECONDS;
+  const carryY = velocity.y * THROW_SECONDS;
+  if (release.from === "dock" && Math.hypot(moved.x + carryX, moved.y + carryY) < UNDOCK_DISTANCE)
+    return "dock";
+  const pill = { ...geometry, size: FLOATING_PILL_SIZE };
+  const half = FLOATING_PILL_SIZE.width / 2;
+  const frame = dockFrame(geometry, dock, keyboard);
+  const depth = frame.y + frame.height + NOW_PLAYING_CARD_GAP + DOCK_DEPTH;
+  const over = (point: number) => {
+    "worklet";
+    return point > dock.left && point < dock.right;
+  };
+  const reaches = at.y + carryY + frame.height >= depth;
+  if (at.y + frame.height >= depth && (over(at.x + half) || over(release.fingerX))) {
+    if (reaches && Math.abs(carryX) < half) return "dock";
+  } else if (reaches && over(at.x + carryX + half)) {
+    const x = at.x + carryX;
+    const offCorner = Math.min(
+      Math.abs(x - cornerPosition(pill, "bottomLeft", keyboard).x),
+      Math.abs(x - cornerPosition(pill, "bottomRight", keyboard).x),
+    );
+    if (Math.abs(x + half - (dock.left + dock.right) / 2) < offCorner) return "dock";
+  }
+  return cornerAfterRelease(pill, keyboard, at, velocity);
 }
 
 /** Whether at least a third of an inline player (its window frame) shows between the top and the bars at the foot. */

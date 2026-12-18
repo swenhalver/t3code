@@ -3,10 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cornerAfterRelease,
   cornerPosition,
+  dockFrame,
   floatingOpenBox,
   floatingPlayerFits,
   floatingPlayerSize,
+  FLOATING_PILL_SIZE,
   inlinePlayerOnScreen,
+  placeAfterRelease,
   type FloatingGeometry,
 } from "./floatingPlayerGeometry";
 
@@ -19,6 +22,7 @@ const landscape: FloatingGeometry = {
   insets: { top: 32, bottom: 0, left: 0, right: 0 },
   size: { width: 378, height: 213 },
   obstacles: [tabBar, composer],
+  dock: null,
 };
 
 describe("floating player geometry", () => {
@@ -92,6 +96,33 @@ describe("floating player geometry", () => {
     expect(cornerAfterRelease(landscape, 0, nearBottomRight, { x: -1500, y: -1500 })).toBe(
       "topLeft",
     );
+  });
+
+  it("docks the pill held over the composer or thrown at its middle, and leaves the bottom corners easy to reach", () => {
+    const pill = { ...landscape, size: FLOATING_PILL_SIZE, dock: composer };
+    expect(dockFrame(pill, composer, 0)).toEqual({ x: 352, y: 602, width: 716, height: 70 });
+    expect(dockFrame(pill, composer, 320).y).toBe(810 - (130 + 300) - 8 - 70);
+    const release = {
+      from: "topRight",
+      moved: { x: 0, y: 300 },
+      fingerX: 0,
+      velocity: still,
+    } as const;
+    const letGo = (x: number, y: number, more: object = {}) =>
+      placeAfterRelease(pill, 0, { ...release, at: { x, y }, ...more });
+    // The right corner's own place is (691, 599).
+    expect(letGo(691, 620)).toBe("bottomRight");
+    expect(letGo(691, 640)).toBe("dock");
+    expect(letGo(100, 640)).toBe("bottomLeft");
+    expect(letGo(100, 640, { fingerX: 400 })).toBe("dock");
+    expect(letGo(520, 200, { velocity: { x: 0, y: 1800 } })).toBe("dock");
+    expect(letGo(680, 200, { velocity: { x: 0, y: 1800 } })).toBe("bottomRight");
+    expect(letGo(520, 640, { velocity: { x: 1500, y: 0 } })).toBe("bottomRight");
+    expect(letGo(520, 640, { velocity: { x: 0, y: -2500 } })).toBe("topRight");
+    const docked = { from: "dock", moved: { x: 0, y: -30 } };
+    expect(letGo(520, 572, docked)).toBe("dock");
+    expect(letGo(520, 572, { ...docked, velocity: { x: 0, y: -2500 } })).toBe("topRight");
+    expect(letGo(560, 530, { ...docked, moved: { x: 40, y: -72 } })).toBe("bottomRight");
   });
 
   it("counts an inline player as on screen while half of it shows above the composer", () => {

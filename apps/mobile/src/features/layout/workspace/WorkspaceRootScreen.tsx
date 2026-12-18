@@ -39,12 +39,8 @@ import {
   useWorkspaceTabs,
 } from "./WorkspaceTabsContext";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
-import {
-  NOW_PLAYING_CARD_GAP,
-  NOW_PLAYING_CARD_HEIGHT,
-  NowPlayingBar,
-  useNowPlayingBarShown,
-} from "../../media-player/NowPlayingBar";
+import { NowPlayingBar, useNowPlayingBarShown } from "../../media-player/NowPlayingBar";
+import { NOW_PLAYING_CARD_GAP, NOW_PLAYING_CARD_HEIGHT } from "../../media-player/nowPlayingState";
 import { useWorkspaceDockFrame } from "./workspaceDockFrame";
 import {
   WORKSPACE_DOCK,

@@ -6,15 +6,18 @@ export interface FloatingPlayerSurroundings {
   readonly obstacles: ReadonlyArray<FloatingObstacle>;
   /** The videos whose inline player shows on screen now. */
   readonly inline: ReadonlyArray<string>;
+  /** The pill is docked: threads keep the now-playing bar's place above their composer free for it. */
+  readonly docked: boolean;
 }
 
 const obstacles = new Map<string, FloatingObstacle>();
 const inline = new Map<string, string>();
 const listeners = new Set<() => void>();
-let snapshot: FloatingPlayerSurroundings = { obstacles: [], inline: [] };
+let docked = false;
+let snapshot: FloatingPlayerSurroundings = { obstacles: [], inline: [], docked };
 
 function changed() {
-  snapshot = { obstacles: [...obstacles.values()], inline: [...inline.values()] };
+  snapshot = { obstacles: [...obstacles.values()], inline: [...inline.values()], docked };
   for (const listener of listeners) listener();
 }
 
@@ -42,6 +45,12 @@ export function setInlineVideo(id: string, key: string | null) {
   if ((inline.get(id) ?? null) === key) return;
   if (key === null) inline.delete(id);
   else inline.set(id, key);
+  changed();
+}
+
+export function setFloatingPillDocked(next: boolean) {
+  if (docked === next) return;
+  docked = next;
   changed();
 }
 

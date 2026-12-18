@@ -9,7 +9,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useControlTheme } from "../../components/ui/useControlTheme";
-import { useVideoFloats } from "./floatingPlayerSurroundings";
+import { useFloatingPillSlot, useVideoFloats } from "./floatingPlayerSurroundings";
 import { NowPlayingFullscreen } from "./NowPlayingFullscreen";
 import {
   closeNowPlaying,
@@ -19,15 +19,15 @@ import {
   useNowPlayingProgress,
   type NowPlayingItem,
 } from "./nowPlaying";
-import { nowPlayingTitleAction } from "./nowPlayingState";
+import {
+  NOW_PLAYING_CARD_GAP,
+  NOW_PLAYING_CARD_HEIGHT,
+  nowPlayingTitleAction,
+} from "./nowPlayingState";
 import { SkipIcon, shuttleClock } from "./ShuttleDeck";
 import { command } from "./shuttleEngine";
 import { useShuttleSkip } from "./shuttleSettings";
 import { ShuttleVideo } from "./ShuttleVideoView";
-
-/** The card's height, and the gap it keeps above the tab bar or composer. */
-export const NOW_PLAYING_CARD_HEIGHT = 70;
-export const NOW_PLAYING_CARD_GAP = 8;
 
 const ART_SIZE = 50;
 const StyledGlassView = withUniwind(GlassView, { style: { fromClassName: "className" } });
@@ -42,10 +42,9 @@ export function useNowPlayingBarShown() {
 }
 
 /**
- * The player's current item, playing or paused, as a pill floating above the tab bar or composer, on every screen
- * (its source's thread included). `threadId` is the screen's thread (null: none), where the title scrolls to the
- * source instead of opening its thread. The caller places it with `style`. On iPad a video floats over the app instead
- * (FloatingVideoPlayer), except on a sheet or full-screen page, which covers it: those have no pane role.
+ * The player's current item as a pill above the tab bar or composer, on every screen. `threadId` is the screen's (null:
+ * none), where the title scrolls to the source. The caller places it with `style`. On iPad a video floats over the app
+ * (FloatingVideoPlayer) except on a sheet or full-screen page, which has no pane role; docked, it gets this place empty.
  */
 export function NowPlayingBar(props: {
   readonly threadId: string | null;
@@ -54,6 +53,8 @@ export function NowPlayingBar(props: {
   const item = useNowPlaying();
   const floats = useVideoFloats();
   const covered = usePaneRole() === null;
+  const slot = useFloatingPillSlot(props.threadId);
+  if (slot) return <View style={[{ height: NOW_PLAYING_CARD_HEIGHT }, props.style]} />;
   if (item === null || (floats && !covered)) return null;
   return <NowPlayingCard item={item} hereThreadId={props.threadId} style={props.style} />;
 }

@@ -244,7 +244,8 @@ import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { ComposerFloatingObstacle } from "../media-player/floatingPlayerSurroundings";
-import { NOW_PLAYING_CARD_GAP, NowPlayingBar } from "../media-player/NowPlayingBar";
+import { NowPlayingBar } from "../media-player/NowPlayingBar";
+import { NOW_PLAYING_CARD_GAP, NOW_PLAYING_COMPOSER_INSET } from "../media-player/nowPlayingState";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -1872,7 +1873,10 @@ function ThreadDetailBody(
                     {props.draftMode ? null : (
                       <NowPlayingBar
                         threadId={props.selectedThread.id}
-                        style={{ marginHorizontal: 12, marginBottom: NOW_PLAYING_CARD_GAP }}
+                        style={{
+                          marginHorizontal: NOW_PLAYING_COMPOSER_INSET,
+                          marginBottom: NOW_PLAYING_CARD_GAP,
+                        }}
                       />
                     )}
                     <FloatingWorkingControl

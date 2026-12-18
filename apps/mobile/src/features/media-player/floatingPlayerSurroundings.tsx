@@ -1,7 +1,17 @@
 import { useIsFocused } from "@react-navigation/native";
-import { use, useEffect, useId, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import {
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import { Dimensions, Keyboard, Platform, useWindowDimensions, View } from "react-native";
 
+import { usePaneRole } from "../../components/ui/Pane";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import {
   floatingPlayerFits,
@@ -12,8 +22,10 @@ import {
   floatingPlayerSurroundings,
   setFloatingObstacle,
   setInlineVideo,
+  subscribeFloatingPlayerSurroundings,
 } from "./floatingPlayerStore";
 import { useNowPlaying } from "./nowPlaying";
+import { NOW_PLAYING_CARD_GAP, NOW_PLAYING_CARD_HEIGHT } from "./nowPlayingState";
 import { ShuttleVideo } from "./ShuttleVideoView";
 
 const floatsOnThisDevice =
@@ -27,6 +39,19 @@ export function useVideoFloats() {
   const item = useNowPlaying();
   const window = useWindowDimensions();
   return floatsOnThisDevice && item?.kind === "video" && floatingPlayerFits(window);
+}
+
+/**
+ * Whether the screen of `threadId` keeps the now-playing bar's place above its composer free, because the floating pill
+ * is docked there. A thread on a sheet covers the pill, and has a bar of its own.
+ */
+export function useFloatingPillSlot(threadId: string | null) {
+  const docked = useSyncExternalStore(
+    subscribeFloatingPlayerSurroundings,
+    () => floatingPlayerSurroundings().docked,
+  );
+  const covered = usePaneRole() === null;
+  return docked && threadId !== null && !covered;
 }
 
 /** A screen counts while it is the one shown: workspace tabs stay mounted behind the selected one. */
@@ -130,6 +155,7 @@ export function ComposerFloatingObstacle(props: {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [frame, setFrame] = useState<{ x: number; width: number; height: number } | null>(null);
   const shown = useShownScreen();
+  const slot = useFloatingPillSlot(props.threadId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending measurement on unmount
   useEffect(
     () => () => {
@@ -157,6 +183,8 @@ export function ComposerFloatingObstacle(props: {
       collapsable={false}
       pointerEvents="none"
       className="absolute inset-0"
+      // The docked pill rests on the composer, not on the place kept for it.
+      style={slot ? { top: NOW_PLAYING_CARD_HEIGHT + NOW_PLAYING_CARD_GAP } : undefined}
       onLayout={() => {
         // The composer animates its height frame by frame; the picture moves once, to where it ends.
         if (timer.current !== null) clearTimeout(timer.current);

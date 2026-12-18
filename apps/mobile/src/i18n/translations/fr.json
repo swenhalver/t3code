@@ -14277,5 +14277,6 @@
   "e5ffc33f6f666cb5": "Déplacer en bas à gauche",
   "ca5549eb60cb497d": "Déplacer en bas à droite",
   "9f1e8ebbd76b9bcb": "Réduire à la barre audio",
-  "15738faf1204212a": ["Afficher ", ["title"], " dans le mini-lecteur"]
+  "15738faf1204212a": ["Afficher ", ["title"], " dans le mini-lecteur"],
+  "f6ca8a7f98d4352c": "Ancrer à la zone de message"
 }

@@ -14216,5 +14216,6 @@
   "e5ffc33f6f666cb5": "Mover para o canto inferior esquerdo",
   "ca5549eb60cb497d": "Mover para o canto inferior direito",
   "9f1e8ebbd76b9bcb": "Minimizar para a barra de áudio",
-  "15738faf1204212a": ["Mostrar ", ["title"], " no miniplayer"]
+  "15738faf1204212a": ["Mostrar ", ["title"], " no miniplayer"],
+  "f6ca8a7f98d4352c": "Encaixar na caixa de mensagem"
 }
