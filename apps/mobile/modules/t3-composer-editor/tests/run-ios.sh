@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 module = Path(sys.argv[1])
 source = (module / "ios/T3ComposerEditorView.swift").read_text()
-source = source.replace("import ExpoModulesCore\n", "")
+source = source.replace("import ExpoModulesCore\n", "").replace("import T3NativeControls\n", "")
+source += "\n" + (module.parent / "t3-native-controls/ios/T3BackGestureBlocker.swift").read_text()
 stubs = """
 public final class AppContext {}
 open class ExpoView: UIView {

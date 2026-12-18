@@ -12,6 +12,7 @@ import {
 
 import { SymbolView, type AppSymbolName, type SFSymbol } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { BackGestureBlocker } from "../../native/BackGestureBlocker";
 import { normalizeShuttleSkip } from "./shuttleSettings";
 
 /** The Shuttle player's speeds, as on the desktop. */
@@ -142,31 +143,33 @@ function SeekBar(props: {
   const shown = scrub ?? props.t;
   const fraction = props.d > 0 ? Math.min(1, Math.max(0, shown / props.d)) : 0;
   return (
-    <View
-      accessibilityRole="adjustable"
-      accessibilityLabel={gt`Seek`}
-      accessibilityValue={{ text: `${shuttleClock(shown)} / ${shuttleClock(props.d)}` }}
-      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-      onAccessibilityAction={(event) =>
-        props.onSeek(props.t + (event.nativeEvent.actionName === "increment" ? 10 : -10))
-      }
-      onLayout={(event: LayoutChangeEvent) => {
-        width.current = event.nativeEvent.layout.width;
-      }}
-      className={`h-[34px] ${props.floating ? "justify-end pb-[9px]" : "justify-center"}`}
-      {...responder.panHandlers}
-    >
-      <View pointerEvents="none" className={`h-1 rounded-full ${props.tone.track}`}>
-        <View
-          className={`h-full rounded-full ${props.tone.accentBg}`}
-          style={{ width: `${fraction * 100}%` }}
-        />
-        <View
-          className={`absolute h-3.5 w-3.5 rounded-full ${props.tone.accentBg}`}
-          style={{ top: -5, left: `${fraction * 100}%`, marginLeft: -7 }}
-        />
+    <BackGestureBlocker>
+      <View
+        accessibilityRole="adjustable"
+        accessibilityLabel={gt`Seek`}
+        accessibilityValue={{ text: `${shuttleClock(shown)} / ${shuttleClock(props.d)}` }}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={(event) =>
+          props.onSeek(props.t + (event.nativeEvent.actionName === "increment" ? 10 : -10))
+        }
+        onLayout={(event: LayoutChangeEvent) => {
+          width.current = event.nativeEvent.layout.width;
+        }}
+        className={`h-[34px] ${props.floating ? "justify-end pb-[9px]" : "justify-center"}`}
+        {...responder.panHandlers}
+      >
+        <View pointerEvents="none" className={`h-1 rounded-full ${props.tone.track}`}>
+          <View
+            className={`h-full rounded-full ${props.tone.accentBg}`}
+            style={{ width: `${fraction * 100}%` }}
+          />
+          <View
+            className={`absolute h-3.5 w-3.5 rounded-full ${props.tone.accentBg}`}
+            style={{ top: -5, left: `${fraction * 100}%`, marginLeft: -7 }}
+          />
+        </View>
       </View>
-    </View>
+    </BackGestureBlocker>
   );
 }
 
