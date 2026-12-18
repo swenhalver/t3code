@@ -26,6 +26,8 @@ export interface FloatingObstacle {
   readonly height: number;
   /** A bar that rides up with the keyboard sinks this far into its own bottom inset; null: the keyboard covers it. */
   readonly keyboardOverlap: number | null;
+  /** The thread on screen whose composer this is. */
+  readonly threadId?: string;
 }
 
 export interface FloatingGeometry {
@@ -73,6 +75,9 @@ export function floatingPlayerSize(aspect: number | null): FloatingSize {
     height: Math.round(Math.max(PICTURE_MIN_HEIGHT, height)),
   };
 }
+
+/** What the mini player pinches into: the now-playing pill, as wide as a wide picture. */
+export const FLOATING_PILL_SIZE: FloatingSize = { width: PICTURE_WIDTH, height: 70 };
 
 /** The most of the window's height a player at `corner` may take, above whatever is under it there. */
 function cornerRoom(geometry: FloatingGeometry, corner: FloatingCorner, keyboard: number): number {

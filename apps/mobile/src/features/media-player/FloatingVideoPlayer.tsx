@@ -2,7 +2,11 @@ import { NavigationContainerRefContext } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Pressable, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import {
+  GestureDetector,
+  usePanGesture,
+  type PanGestureConfig,
+} from "react-native-gesture-handler";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
   cancelAnimation,
@@ -24,6 +28,7 @@ import {
   cornerAfterRelease,
   cornerPosition,
   FLOATING_CORNERS,
+  FLOATING_PILL_SIZE,
   floatingOpenBox,
   floatingPlayerSize,
   type FloatingCorner,
@@ -36,7 +41,9 @@ import {
   subscribeFloatingPlayerSurroundings,
 } from "./floatingPlayerStore";
 import { useVideoFloats } from "./floatingPlayerSurroundings";
+import { NowPlayingCard } from "./NowPlayingBar";
 import { NowPlayingFullscreen } from "./NowPlayingFullscreen";
+import { PlayerPinch } from "./PlayerPinch";
 import {
   closeNowPlaying,
   toggleNowPlaying,
@@ -64,10 +71,9 @@ const AFTER_FULLSCREEN_DELAY_MS = 650;
 const STILL = { x: 0, y: 0 };
 
 /**
- * The current video floating over the app on iPad, as in YouTube: a live picture that is dragged between the window's
- * corners, with the Shuttle deck under it that a tap shows and hides. Mounted once above every screen, so moving about the app
- * neither restarts it nor moves it; full screen and sheets cover it. Audio, iPhone and narrow windows keep the
- * now-playing pill.
+ * The current video floating over the app on iPad, as in YouTube: dragged between the window's corners, with the Shuttle
+ * deck on a tap and a pinch to the now-playing pill. Mounted once above every screen, so moving about the app neither
+ * restarts nor moves it. Audio, iPhone and narrow windows keep the docked pill.
  */
 export function FloatingVideoPlayer() {
   const item = useNowPlaying();
@@ -75,6 +81,9 @@ export function FloatingVideoPlayer() {
   // Kept here, where nothing unmounts it: the next video opens in the corner the last one was left in.
   const [corner, setCorner] = useState<FloatingCorner>("bottomRight");
   const [fullscreen, setFullscreen] = useState<NowPlayingItem | null>(null);
+  // The video pinched into the pill; once it is closed or replaced, the next one floats as usual.
+  const [pill, setPill] = useState<string | null>(null);
+  if (pill !== null && item?.key !== pill) setPill(null);
   const [window, setWindow] = useState<FloatingSize | null>(null);
   return (
     <View
@@ -90,7 +99,9 @@ export function FloatingVideoPlayer() {
           item={item}
           window={window}
           corner={corner}
+          minimized={pill === item.key}
           covered={fullscreen !== null}
+          onMinimized={(minimized) => setPill(minimized ? item.key : null)}
           onCorner={setCorner}
           onOpen={() => setFullscreen(item)}
         />
@@ -109,12 +120,15 @@ function FloatingPicture(props: {
   readonly item: NowPlayingItem;
   readonly window: FloatingSize;
   readonly corner: FloatingCorner;
+  /** Pinched into the pill. */
+  readonly minimized: boolean;
+  readonly onMinimized: (minimized: boolean) => void;
   /** Full screen is up, or still closing. */
   readonly covered: boolean;
   readonly onCorner: (corner: FloatingCorner) => void;
   readonly onOpen: () => void;
 }) {
-  const { item, window, corner, onCorner } = props;
+  const { item, window, corner, minimized, onCorner } = props;
   const gt = useGT();
   const playing = useNowPlayingIsPlaying();
   const buffering = useNowPlayingIsBuffering();
@@ -139,11 +153,14 @@ function FloatingPicture(props: {
   );
   const { covered } = props;
   const shown = !covered && !surroundings.inline.includes(item.key);
+  const pictureShown = shown && !minimized;
   const keyboard = useKeyboardState((state) => state.height);
   const [deckHeight, setDeckHeight] = useState<number>(SHUTTLE_DEFAULT_DECK.video);
   const { obstacles } = surroundings;
   const open = floatingOpenBox({ window, insets, size, obstacles }, corner, keyboard, deckHeight);
-  const { width, height, picture } = controlsShown ? open : { ...size, picture: size.height };
+  const resting = minimized ? FLOATING_PILL_SIZE : size;
+  const { width, height, picture } =
+    controlsShown && !minimized ? open : { ...resting, picture: resting.height };
   const placement = useFloatingPlacement({
     geometry: { window, insets, size: { width, height }, obstacles },
     picture,
@@ -151,13 +168,14 @@ function FloatingPicture(props: {
     onCorner,
   });
   const opacity = useSharedValue(0);
-  const wasCovered = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades the picture on the UI thread as the inline player leaves or returns
+  const before = useRef({ covered: false, shown: false });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades the picture on the UI thread as the inline player or the pill takes over or leaves
   useLayoutEffect(() => {
-    const delay = wasCovered.current ? AFTER_FULLSCREEN_DELAY_MS : APPEAR_DELAY_MS;
-    wasCovered.current = covered;
-    opacity.set(shown ? withDelay(delay, withTiming(1, FADE)) : withTiming(0, FADE));
-  }, [covered, opacity, shown]);
+    const { covered: wasCovered, shown: wasShown } = before.current;
+    before.current = { covered, shown };
+    const delay = wasCovered ? AFTER_FULLSCREEN_DELAY_MS : wasShown ? 0 : APPEAR_DELAY_MS;
+    opacity.set(pictureShown ? withDelay(delay, withTiming(1, FADE)) : withTiming(0, FADE));
+  }, [covered, opacity, shown, pictureShown]);
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }));
   const closeOpacity = useDerivedValue(() => withTiming(controlsShown ? 1 : 0, FADE));
   const closeFade = useAnimatedStyle(() => ({ opacity: closeOpacity.value }));
@@ -167,91 +185,143 @@ function FloatingPicture(props: {
     bottomLeft: gt`Move to the bottom left`,
     bottomRight: gt`Move to the bottom right`,
   };
+  const moves = FLOATING_CORNERS.filter((name) => name !== corner).map((name) => ({
+    name,
+    label: cornerLabels[name],
+  }));
+  const move = (name: string) => {
+    const next = FLOATING_CORNERS.find((other) => other === name);
+    if (next !== undefined) placement.moveTo(next);
+  };
+  const setMinimized = (next: boolean) => {
+    if (next) controls.hide();
+    props.onMinimized(next);
+  };
   if (ShuttleVideo === null) return null;
   return (
     <Animated.View
       pointerEvents={shown ? "box-none" : "none"}
       accessibilityElementsHidden={!shown}
-      className="absolute top-0 left-0 rounded-[6px] bg-black"
-      style={[{ boxShadow: "0 4px 18px rgba(0,0,0,0.35)" }, placement.style, fade]}
+      className="absolute top-0 left-0"
+      style={placement.style}
     >
-      <View className="flex-1 overflow-hidden rounded-[6px] bg-card">
-        {/* Behind the picture, at the foot: growing uncovers it, and an open panel leaves the buttons where they are. */}
-        <View
-          pointerEvents={controlsShown ? "auto" : "none"}
-          accessibilityElementsHidden={!controlsShown}
-          className="absolute right-0 bottom-0 left-0"
-          onLayout={(event) => setDeckHeight(Math.round(event.nativeEvent.layout.height))}
-          onTouchEnd={controls.wake}
-        >
-          <FloatingDeck
-            playerKey={item.key}
-            follow={controlsShown && shown}
-            dark={dark}
-            maxHeight={open.deckMax}
-            panel={panel}
-            onPanel={setPanel}
-            onScrub={(t) => setScrubbing(t !== null)}
-            onDark={(on) => saveShuttleDark(darkKey, on)}
-            onFullscreen={props.onOpen}
-          />
-        </View>
-        {/* Only the picture drags the player, so a slide along the seek line never moves it. */}
-        <GestureDetector gesture={placement.gesture}>
-          <Animated.View collapsable={false} className="bg-black" style={placement.pictureStyle}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
-              // Without this VoiceOver would tap the picture, which only shows and hides the deck.
-              onAccessibilityTap={props.onOpen}
-              accessibilityActions={FLOATING_CORNERS.filter((name) => name !== corner).map(
-                (name) => ({ name, label: cornerLabels[name] }),
-              )}
-              onAccessibilityAction={({ nativeEvent }) => {
-                const next = FLOATING_CORNERS.find((name) => name === nativeEvent.actionName);
-                if (next !== undefined) placement.moveTo(next);
-              }}
-              onPress={controls.shown ? controls.hide : controls.wake}
-              className="flex-1 items-center"
+      <PlayerPinch
+        active={shown}
+        spreads={minimized}
+        onPinched={() => setMinimized(!minimized)}
+        style={{ flex: 1 }}
+      >
+        {minimized && shown ? (
+          // Under the fading picture, and never itself faded: that stops the card's glass from drawing.
+          <GestureDetector gesture={placement.pillGesture}>
+            <View
+              collapsable={false}
+              className={`absolute right-0 left-0 ${corner.startsWith("top") ? "top-0" : "bottom-0"}`}
             >
-              <ShuttleVideo
-                playerKey={item.key}
-                source=""
-                posterTime={0}
-                inverted={dark}
-                style={{ flex: 1, width: size.width }}
+              <NowPlayingCard
+                item={item}
+                hereThreadId={obstacles.find((bar) => bar.threadId !== undefined)?.threadId ?? null}
+                floating={{
+                  onRestore: () => setMinimized(false),
+                  onFullscreen: props.onOpen,
+                  actions: moves,
+                  onAction: move,
+                }}
               />
-            </Pressable>
-            {buffering ? <ShuttleSpinner /> : null}
-            <Animated.View
-              pointerEvents={controlsShown ? "box-none" : "none"}
+            </View>
+          </GestureDetector>
+        ) : null}
+        {/* Stays mounted behind the pill: a new video layer would come back black. */}
+        <Animated.View
+          pointerEvents={pictureShown ? "box-none" : "none"}
+          accessibilityElementsHidden={!pictureShown}
+          className="absolute inset-0 rounded-[6px] bg-black"
+          style={[{ boxShadow: "0 4px 18px rgba(0,0,0,0.35)" }, fade]}
+        >
+          <View className="flex-1 overflow-hidden rounded-[6px] bg-card">
+            {/* Behind the picture, at the foot: growing uncovers it, and an open panel leaves the buttons where they are. */}
+            <View
+              pointerEvents={controlsShown ? "auto" : "none"}
               accessibilityElementsHidden={!controlsShown}
-              className="absolute top-0 right-0"
-              style={closeFade}
+              className="absolute right-0 bottom-0 left-0"
+              onLayout={(event) => setDeckHeight(Math.round(event.nativeEvent.layout.height))}
+              onTouchEnd={controls.wake}
             >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Close player`}
-                onPress={() => closeNowPlaying(item.key)}
-                className="size-[44px] items-center justify-center active:opacity-70"
+              <FloatingDeck
+                playerKey={item.key}
+                follow={controlsShown && pictureShown}
+                dark={dark}
+                maxHeight={open.deckMax}
+                panel={panel}
+                onPanel={setPanel}
+                onScrub={(t) => setScrubbing(t !== null)}
+                onDark={(on) => saveShuttleDark(darkKey, on)}
+                onFullscreen={props.onOpen}
+              />
+            </View>
+            {/* Only the picture drags the player, so a slide along the seek line never moves it. */}
+            <GestureDetector gesture={placement.gesture}>
+              <Animated.View
+                collapsable={false}
+                className="bg-black"
+                style={placement.pictureStyle}
               >
-                <View
-                  className="size-[36px] items-center justify-center rounded-full"
-                  style={{ backgroundColor: "rgba(16,18,22,0.6)" }}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
+                  // Without this VoiceOver would tap the picture, which only shows and hides the deck.
+                  onAccessibilityTap={props.onOpen}
+                  accessibilityActions={[
+                    { name: "minimize", label: gt`Minimize to the audio bar` },
+                    ...moves,
+                  ]}
+                  onAccessibilityAction={({ nativeEvent }) => {
+                    if (nativeEvent.actionName === "minimize") setMinimized(true);
+                    else move(nativeEvent.actionName);
+                  }}
+                  onPress={controls.shown ? controls.hide : controls.wake}
+                  className="flex-1 items-center"
                 >
-                  <SymbolView
-                    name="xmark"
-                    size={15}
-                    weight="semibold"
-                    tintColor="#ffffff"
-                    type="monochrome"
+                  <ShuttleVideo
+                    playerKey={item.key}
+                    source=""
+                    posterTime={0}
+                    inverted={dark}
+                    style={{ flex: 1, width: size.width }}
                   />
-                </View>
-              </Pressable>
-            </Animated.View>
-          </Animated.View>
-        </GestureDetector>
-      </View>
+                </Pressable>
+                {buffering ? <ShuttleSpinner /> : null}
+                <Animated.View
+                  pointerEvents={controlsShown ? "box-none" : "none"}
+                  accessibilityElementsHidden={!controlsShown}
+                  className="absolute top-0 right-0"
+                  style={closeFade}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Close player`}
+                    onPress={() => closeNowPlaying(item.key)}
+                    className="size-[44px] items-center justify-center active:opacity-70"
+                  >
+                    <View
+                      className="size-[36px] items-center justify-center rounded-full"
+                      style={{ backgroundColor: "rgba(16,18,22,0.6)" }}
+                    >
+                      <SymbolView
+                        name="xmark"
+                        size={15}
+                        weight="semibold"
+                        tintColor="#ffffff"
+                        type="monochrome"
+                      />
+                    </View>
+                  </Pressable>
+                </Animated.View>
+              </Animated.View>
+            </GestureDetector>
+          </View>
+        </Animated.View>
+      </PlayerPinch>
     </Animated.View>
   );
 }
@@ -378,10 +448,11 @@ function useFloatingPlacement(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the worklet only reads shared values
   }, [props.geometry, props.picture]);
 
-  const gesture = usePanGesture({
+  const drag: PanGestureConfig = {
     minDistance: 8,
     maxPointers: 1,
     onActivate: (event) => {
+      "worklet";
       cancelAnimation(offsetX);
       cancelAnimation(offsetY);
       dragging.set(true);
@@ -391,11 +462,13 @@ function useFloatingPlacement(props: {
       });
     },
     onUpdate: (event) => {
+      "worklet";
       if (!dragging.value) return;
       offsetX.set(grabbedAt.value.x + event.translationX - rest.value.x);
       offsetY.set(grabbedAt.value.y + event.translationY - rest.value.y);
     },
     onDeactivate: (event) => {
+      "worklet";
       dragging.set(false);
       const velocity = event.canceled ? STILL : { x: event.velocityX, y: event.velocityY };
       const next = cornerAfterRelease(
@@ -407,7 +480,10 @@ function useFloatingPlacement(props: {
       settle(geometry.value, next, velocity);
       runOnJS(onCorner)(next);
     },
-  });
+  };
+  // A gesture belongs to one view, and the picture and the pill are two.
+  const gesture = usePanGesture(drag);
+  const pillGesture = usePanGesture(drag);
 
   const style = useAnimatedStyle(() => ({
     width: box.value.width,
@@ -422,6 +498,7 @@ function useFloatingPlacement(props: {
 
   return {
     gesture,
+    pillGesture,
     style,
     pictureStyle,
     moveTo: (next: FloatingCorner) => {

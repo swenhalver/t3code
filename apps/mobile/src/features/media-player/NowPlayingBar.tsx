@@ -79,12 +79,19 @@ export function NowPlayingFooter() {
   );
 }
 
-function NowPlayingCard(props: {
+export function NowPlayingCard(props: {
   readonly item: NowPlayingItem;
   readonly hereThreadId: string | null;
   readonly style?: StyleProp<ViewStyle>;
+  /** The floating player's pill: its picture turns it back into the mini player, and VoiceOver can move it. */
+  readonly floating?: {
+    readonly onRestore: () => void;
+    readonly onFullscreen: () => void;
+    readonly actions: ReadonlyArray<{ readonly name: string; readonly label: string }>;
+    readonly onAction: (name: string) => void;
+  };
 }) {
-  const { item } = props;
+  const { item, floating } = props;
   const gt = useGT();
   const progress = useNowPlayingProgress();
   const skip = useShuttleSkip();
@@ -92,8 +99,9 @@ function NowPlayingCard(props: {
   const fraction = progress.d ? Math.min(1, Math.max(0, progress.t / progress.d)) : 0;
   const video = item.kind === "video";
   const here = item.threadId === props.hereThreadId;
+  const openFullscreen = floating?.onFullscreen ?? (() => setFullscreen(true));
   const openSource = () => {
-    if (nowPlayingTitleAction(item, props.hereThreadId) === "fullscreen") setFullscreen(true);
+    if (nowPlayingTitleAction(item, props.hereThreadId) === "fullscreen") openFullscreen();
     else openNowPlayingThread(props.hereThreadId);
   };
   const subtitle = item.threadTitle
@@ -104,8 +112,14 @@ function NowPlayingCard(props: {
       <CardSurface>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt`Open ${{ title: item.title }} full screen`}
-          onPress={() => setFullscreen(true)}
+          accessibilityLabel={
+            floating
+              ? gt`Show ${{ title: item.title }} in the mini player`
+              : gt`Open ${{ title: item.title }} full screen`
+          }
+          accessibilityActions={floating?.actions}
+          onAccessibilityAction={({ nativeEvent }) => floating?.onAction(nativeEvent.actionName)}
+          onPress={floating?.onRestore ?? openFullscreen}
           className="items-center justify-center overflow-hidden rounded-full bg-subtle active:opacity-80"
           style={{ width: ART_SIZE, height: ART_SIZE }}
         >

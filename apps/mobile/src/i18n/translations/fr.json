@@ -14275,5 +14275,7 @@
   "3844733e01059d7e": "Déplacer en haut à gauche",
   "e86f617d94f960a5": "Déplacer en haut à droite",
   "e5ffc33f6f666cb5": "Déplacer en bas à gauche",
-  "ca5549eb60cb497d": "Déplacer en bas à droite"
+  "ca5549eb60cb497d": "Déplacer en bas à droite",
+  "9f1e8ebbd76b9bcb": "Réduire à la barre audio",
+  "15738faf1204212a": ["Afficher ", ["title"], " dans le mini-lecteur"]
 }

@@ -1862,6 +1862,7 @@ function ThreadDetailBody(
                 pushes the resting content floor up by the same amount. */}
                 <View onLayout={handleComposerOverlayLayout} className="w-full">
                   <ComposerFloatingObstacle
+                    threadId={props.draftMode ? null : props.selectedThread.id}
                     maxWidth={contentMaxWidth}
                     bottom={controlInsets.bottom}
                     keyboardOverlap={composerKeyboardOffset}

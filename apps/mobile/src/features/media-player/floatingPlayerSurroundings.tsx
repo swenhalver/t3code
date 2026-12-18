@@ -38,7 +38,7 @@ function useShownScreen() {
 /** Keeps the floating player's bottom corners above a bar while the bar shows (null: it doesn't). */
 export function useFloatingObstacle(obstacle: FloatingObstacle | null) {
   const id = useId();
-  const { left, right, height, keyboardOverlap } = obstacle ?? {};
+  const { left, right, height, keyboardOverlap, threadId } = obstacle ?? {};
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the floating player, mounted outside this tree, where the bar is
   useEffect(() => {
     if (
@@ -49,8 +49,8 @@ export function useFloatingObstacle(obstacle: FloatingObstacle | null) {
       keyboardOverlap === undefined
     )
       return;
-    setFloatingObstacle(id, { left, right, height, keyboardOverlap });
-  }, [id, left, right, height, keyboardOverlap]);
+    setFloatingObstacle(id, { left, right, height, keyboardOverlap, threadId });
+  }, [id, left, right, height, keyboardOverlap, threadId]);
   const gone = obstacle === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets the bar once it hides or unmounts
   useEffect(() => {
@@ -119,6 +119,8 @@ const COMPOSER_SETTLE_MS = 80;
  * height is read from layout rather than its place in the window, which moves with the keyboard.
  */
 export function ComposerFloatingObstacle(props: {
+  /** Null while it composes a new task. */
+  readonly threadId: string | null;
   readonly maxWidth: number | undefined;
   /** The gap under the composer, and how far it sinks into that edge's inset when the keyboard carries it. */
   readonly bottom: number;
@@ -144,6 +146,7 @@ export function ComposerFloatingObstacle(props: {
           right: left + width,
           height: frame.height + props.bottom,
           keyboardOverlap: props.keyboardOverlap,
+          threadId: props.threadId ?? undefined,
         }
       : null,
   );

@@ -70,6 +70,13 @@ public final class T3NativeControlsModule: Module {
       ViewName("BackGestureBlocker")
     }
 
+    View(T3PlayerPinchView.self) {
+      ViewName("PlayerPinch")
+      Events("onPinched")
+      Prop("active") { (view: T3PlayerPinchView, value: Bool) in view.active = value }
+      Prop("spreads") { (view: T3PlayerPinchView, value: Bool) in view.spreads = value }
+    }
+
     // The Shuttle player's one native player (see T3ShuttleEngine).
     AsyncFunction("shuttleLoad") { (key: String, info: [String: Any]) in
       MainActor.assumeIsolated { T3ShuttleEngine.shared.load(key: key, info: info) }

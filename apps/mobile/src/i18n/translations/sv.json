@@ -14087,5 +14087,7 @@
   "3844733e01059d7e": "Flytta till övre vänstra hörnet",
   "e86f617d94f960a5": "Flytta till övre högra hörnet",
   "e5ffc33f6f666cb5": "Flytta till nedre vänstra hörnet",
-  "ca5549eb60cb497d": "Flytta till nedre högra hörnet"
+  "ca5549eb60cb497d": "Flytta till nedre högra hörnet",
+  "9f1e8ebbd76b9bcb": "Minimera till ljudfältet",
+  "15738faf1204212a": ["Visa ", ["title"], " i minispelaren"]
 }

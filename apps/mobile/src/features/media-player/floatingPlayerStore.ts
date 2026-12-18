@@ -29,7 +29,8 @@ export function setFloatingObstacle(id: string, next: FloatingObstacle | null) {
     current?.left === next.left &&
     current.right === next.right &&
     current.height === next.height &&
-    current.keyboardOverlap === next.keyboardOverlap
+    current.keyboardOverlap === next.keyboardOverlap &&
+    current.threadId === next.threadId
   )
     return;
   obstacles.set(id, next);

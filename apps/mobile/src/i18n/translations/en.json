@@ -13997,5 +13997,7 @@
   "3844733e01059d7e": "Move to the top left",
   "e86f617d94f960a5": "Move to the top right",
   "e5ffc33f6f666cb5": "Move to the bottom left",
-  "ca5549eb60cb497d": "Move to the bottom right"
+  "ca5549eb60cb497d": "Move to the bottom right",
+  "9f1e8ebbd76b9bcb": "Minimize to the audio bar",
+  "15738faf1204212a": ["Show ", ["title"], " in the mini player"]
 }

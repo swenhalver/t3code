@@ -14230,5 +14230,7 @@
   "3844733e01059d7e": "Mover arriba a la izquierda",
   "e86f617d94f960a5": "Mover arriba a la derecha",
   "e5ffc33f6f666cb5": "Mover abajo a la izquierda",
-  "ca5549eb60cb497d": "Mover abajo a la derecha"
+  "ca5549eb60cb497d": "Mover abajo a la derecha",
+  "9f1e8ebbd76b9bcb": "Minimizar a la barra de audio",
+  "15738faf1204212a": ["Mostrar ", ["title"], " en el minirreproductor"]
 }
