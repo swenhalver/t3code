@@ -118,10 +118,9 @@ export function useNowPlayingAspect(): number | null {
   });
 }
 
-/** Renders on every tick of the clock unless `follow` is false (see useShuttleEngine). */
-export function useNowPlayingProgress(follow = true): NowPlayingProgress {
+export function useNowPlayingProgress(): NowPlayingProgress {
   const current = useNowPlaying();
-  const state = useShuttleEngine(current?.key ?? null, follow);
+  const state = useShuttleEngine(current?.key ?? null);
   return state === null
     ? { t: 0, d: null, playing: false }
     : { t: state.t, d: state.d > 0 ? state.d : null, playing: state.playing };

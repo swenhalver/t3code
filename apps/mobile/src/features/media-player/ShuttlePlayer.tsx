@@ -42,9 +42,8 @@ import { playerStart } from "./nowPlayingState";
 import { viewerExits } from "./nowPlayingStore";
 import {
   FLOATING_DECK_REACH,
-  formatSpeed,
-  ShuttleCenterRow,
   ShuttleDeck,
+  ShuttleSpinner,
   shuttleClock,
   type ShuttlePanel,
 } from "./ShuttleDeck";
@@ -59,6 +58,7 @@ import {
 import {
   SHUTTLE_DEFAULT_DECK,
   shuttleDarkScope,
+  shuttleVideoDeckButtons,
   type ShuttlePlayerKind,
 } from "./shuttlePlayerHost";
 import { shuttleMediaIdentity } from "./shuttleMediaIdentity";
@@ -238,36 +238,31 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const fullscreen = props.fullscreen === true;
   const overlay = props.overlay ?? null;
 
-  // Controls: the centre row (and in full screen the deck) hide and come back as useIdleControls says.
+  // Full screen hides the deck and title bar and brings them back as useIdleControls says; elsewhere the deck stays.
   const [panel, setPanel] = useState<ShuttlePanel | null>(null);
   const panelOpen = panel !== null;
-  const controls = useIdleControls({ file: key, playing, held: panelOpen, initially: true });
+  const controls = useIdleControls({
+    file: key,
+    playing,
+    held: !fullscreen || panelOpen,
+    initially: true,
+  });
   const { wake } = controls;
   const startable = !fullscreen && live === null;
   // Audio has no picture to tap them back on.
-  const controlsUp = controls.shown || !video || startable;
+  const controlsUp = controls.shown || !video;
   const buffering = live?.buffering === true && playing;
-  const hideControls = () => {
-    controls.hide();
-    // Inline the deck stays, and the panel with it.
-    if (fullscreen) setPanel(null);
-  };
   const { onControlsChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades the full-screen title bar with the controls
   useEffect(() => {
     if (fullscreen) onControlsChange?.(controlsUp);
   }, [fullscreen, controlsUp, onControlsChange]);
 
-  // A short note over the picture: a jump, a speed, Loop on or off.
+  // A short note over the picture on a double-tap, which shows nowhere else while the deck is hidden.
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const note = (text: string) => {
-    setNotice(text);
-    if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(null), 1200);
-  };
   const skipRun = useRef<{ at: number; sum: number } | null>(null);
-  const skipBy = (direction: -1 | 1) => {
+  const doubleTapSkip = (direction: -1 | 1) => {
     if (live === null) return;
     const now = Date.now();
     const run = skipRun.current;
@@ -275,12 +270,9 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     skipRun.current = { at: now, sum };
     command(key, "skip", direction * skip);
     const target = Math.min(Math.max(0, live.t + direction * skip), live.d || Infinity);
-    note(`${sum < 0 ? "−" : "+"}${Math.abs(sum)} s  ·  ${shuttleClock(target)}`);
-  };
-  const setRate = (rate: number) => {
-    if (live === null) return;
-    command(key, "rate", rate);
-    note(formatSpeed(rate));
+    setNotice(`${sum < 0 ? "−" : "+"}${Math.abs(sum)} s  ·  ${shuttleClock(target)}`);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), 1200);
   };
 
   // Taps on the picture follow pictureTap. In full screen a swipe down leaves it.
@@ -296,14 +288,14 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       last: lastTap.current,
     });
     lastTap.current = tap.last;
-    if (tap.action === "start") {
-      wake();
-      playPause();
-    } else if (tap.action === "controls") {
-      if (gesture.current.controlsUp) hideControls();
-      else wake();
+    if (tap.action === "start") playPause();
+    else if (tap.action === "controls" && fullscreen) {
+      if (gesture.current.controlsUp) {
+        controls.hide();
+        setPanel(null);
+      } else wake();
     }
-    if (tap.skip !== 0) skipBy(tap.skip);
+    if (tap.skip !== 0) doubleTapSkip(tap.skip);
   });
   const onSwipe = useEffectEvent((dy: number, done: boolean) => {
     if (!done) {
@@ -364,6 +356,10 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
         wake();
         playPause();
       }}
+      onJump={(direction) => {
+        wake();
+        if (live !== null) command(key, "skip", direction * skip);
+      }}
       onSeek={(next) => {
         wake();
         if (live === null) load(false, next);
@@ -373,17 +369,14 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       onMute={() => {
         if (live !== null) command(key, "mute", live.muted ? 0 : 1);
       }}
-      onRate={setRate}
+      onRate={(rate) => {
+        if (live !== null) command(key, "rate", rate);
+      }}
       onLoop={(on) => {
-        if (live === null) return;
-        command(key, "loop", on ? 1 : 0);
-        note(on ? gt`Loop on` : gt`Loop off`);
+        if (live !== null) command(key, "loop", on ? 1 : 0);
       }}
       onDark={(on) => saveShuttleDark(darkScope.key, on)}
-      onSkip={(seconds) => {
-        saveShuttleSkip(seconds);
-        note(gt`Skip ${{ seconds }} s`);
-      }}
+      onSkip={saveShuttleSkip}
       onFullscreen={
         fullscreen ? props.onExitFullscreen : video ? () => setFullscreenOpen(true) : undefined
       }
@@ -440,22 +433,8 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     >
       {surface}
       <View className="absolute inset-0 items-center justify-center" {...picture.panHandlers}>
-        {/* Sideways an open panel covers the middle of the picture. A still picture keeps its spinner. */}
-        {(controlsUp || buffering) && !(overlay !== null && panelOpen) ? (
-          <ShuttleCenterRow
-            playing={playing}
-            buffering={buffering}
-            skip={skip}
-            onPlayPause={() => {
-              wake();
-              playPause();
-            }}
-            onSkip={(direction) => {
-              wake();
-              skipBy(direction);
-            }}
-          />
-        ) : null}
+        {/* Sideways an open panel covers the middle of the picture. */}
+        {buffering && !(overlay !== null && panelOpen) ? <ShuttleSpinner /> : null}
         {overlayControls}
         {notice !== null ? (
           <View
@@ -555,7 +534,10 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   );
 }
 
-/** A player in a column: the picture at the video's shape (16:9 until known), as wide as the column allows. */
+/**
+ * A player in a column: the picture at the video's shape (16:9 until known), as wide as the column allows. One narrower
+ * than the deck's buttons is centred on black over them.
+ */
 function IntrinsicColumn(props: {
   readonly style?: StyleProp<ViewStyle>;
   readonly kind: ShuttlePlayerKind;
@@ -565,11 +547,17 @@ function IntrinsicColumn(props: {
   readonly deck: ReactNode;
   readonly overlay: ReactNode;
 }) {
+  const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState<number | null>(null);
   const aspect = props.aspect ?? 16 / 9;
   const available = width ?? 0;
   const pictureHeight = Math.min(available / aspect, props.maxPictureHeight);
-  const pictureWidth = Math.floor(Math.min(available, pictureHeight * aspect));
+  const cardWidth = Math.floor(
+    Math.min(
+      available,
+      Math.max(pictureHeight * aspect, shuttleVideoDeckButtons({ rotate: false, fontScale })),
+    ),
+  );
   return (
     <View
       style={[{ width: "100%" }, props.style]}
@@ -578,7 +566,7 @@ function IntrinsicColumn(props: {
       <View
         className="overflow-hidden rounded-[10px] bg-card"
         style={{
-          width: props.kind === "audio" || width === null ? "100%" : pictureWidth,
+          width: props.kind === "audio" || width === null ? "100%" : cardWidth,
           minHeight: props.kind === "audio" ? SHUTTLE_DEFAULT_DECK.audio : undefined,
         }}
       >

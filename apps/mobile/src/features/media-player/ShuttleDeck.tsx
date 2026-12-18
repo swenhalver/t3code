@@ -1,11 +1,13 @@
 import { useGT } from "gt-react-native";
-import { useEffectEvent, useRef, useState } from "react";
+import { Fragment, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   PanResponder,
   Pressable,
+  ScrollView,
   Switch,
   TextInput,
+  useWindowDimensions,
   View,
   type LayoutChangeEvent,
 } from "react-native";
@@ -13,12 +15,12 @@ import {
 import { SymbolView, type AppSymbolName, type SFSymbol } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { BackGestureBlocker } from "../../native/BackGestureBlocker";
-import type { FloatingControlsFit } from "./floatingPlayerGeometry";
+import { shuttleVideoDeckLayout } from "./shuttlePlayerHost";
 import { normalizeShuttleSkip } from "./shuttleSettings";
 
 /** The Shuttle player's speeds, as on the desktop. */
 const PRESETS = [0.5, 1, 1.5, 2, 2.5, 3] as const;
-/** Narrower decks swap the pill row for one speed button and its menu. */
+/** Narrower audio decks swap the pill row for one speed button and its menu. */
 const PILLS_MIN_WIDTH = 430;
 /** SF Symbols has gobackward.N / goforward.N for these lengths only; others get the plain arrow and the number. */
 const SKIP_SYMBOLS = new Set([5, 10, 15, 30, 45, 60, 75, 90]);
@@ -60,7 +62,7 @@ const THEMED: ShuttleTone = {
   border: "border-border",
 };
 
-export const FLOATING: ShuttleTone = {
+const FLOATING: ShuttleTone = {
   text: "text-white",
   muted: "text-white/75",
   tint: "accent-white",
@@ -84,7 +86,7 @@ const symbol = (name: string): AppSymbolName => ({ ios: name as SFSymbol, androi
 
 function DeckButton(props: {
   readonly label: string;
-  readonly icon: string;
+  readonly icon: string | ReactNode;
   readonly tone: ShuttleTone;
   readonly size?: number;
   readonly floating?: boolean;
@@ -100,23 +102,25 @@ function DeckButton(props: {
       onPress={props.onPress}
       className={`${props.floating ? "h-8" : "h-10"} w-9 items-center justify-center rounded-md active:opacity-60`}
     >
-      <SymbolView
-        name={symbol(props.icon)}
-        size={props.size ?? 18}
-        tintColorClassName={props.active ? props.tone.accentTint : props.tone.tint}
-        type="monochrome"
-      />
+      {typeof props.icon === "string" ? (
+        <SymbolView
+          name={symbol(props.icon)}
+          size={props.size ?? 18}
+          tintColorClassName={props.active ? props.tone.accentTint : props.tone.tint}
+          type="monochrome"
+        />
+      ) : (
+        props.icon
+      )}
     </Pressable>
   );
 }
 
-/** The seek line. It takes every touch in its frame, so a drag along it only ever seeks. */
-export function SeekBar(props: {
+function SeekBar(props: {
   readonly t: number;
   readonly d: number;
   readonly tone: ShuttleTone;
-  /** Classes for the touch area: its height, and where the line sits in it. */
-  readonly frame: string;
+  readonly floating: boolean;
   readonly onSeek: (t: number) => void;
   readonly onScrub: (t: number | null) => void;
 }) {
@@ -158,7 +162,7 @@ export function SeekBar(props: {
         onLayout={(event: LayoutChangeEvent) => {
           width.current = event.nativeEvent.layout.width;
         }}
-        className={props.frame}
+        className={`h-[34px] ${props.floating ? "justify-end pb-[9px]" : "justify-center"}`}
         {...responder.panHandlers}
       >
         <View pointerEvents="none" className={`h-1 rounded-full ${props.tone.track}`}>
@@ -193,7 +197,11 @@ export interface ShuttleDeckProps {
   readonly floating: boolean;
   readonly fullscreen: boolean;
   readonly rotatable: boolean;
+  /** The most it may take, however tall the settings are: they scroll. */
+  readonly maxHeight?: number;
   readonly onPlayPause: () => void;
+  /** A video's back and forward buttons. */
+  readonly onJump: (direction: -1 | 1) => void;
   readonly onSeek: (t: number) => void;
   readonly onScrub: (t: number | null) => void;
   readonly onMute: () => void;
@@ -207,15 +215,30 @@ export interface ShuttleDeckProps {
   readonly onPanel: (panel: ShuttlePanel | null) => void;
 }
 
-/** The Shuttle player's deck: the seek bar, then play, mute, time, speed, settings and full screen. */
+function PanelScroll(props: { readonly children: ReactNode }) {
+  return (
+    <ScrollView alwaysBounceVertical={false} keyboardShouldPersistTaps="handled">
+      {props.children}
+    </ScrollView>
+  );
+}
+
+/** The Shuttle player's deck: the seek bar, then play, a video's skips, mute, time, speed, settings and full screen. */
 export function ShuttleDeck(props: ShuttleDeckProps) {
   const gt = useGT();
   const tone = props.floating ? FLOATING : THEMED;
-  const [width, setWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  // A phone's until measured.
+  const [width, setWidth] = useState(360);
   const { panel } = props;
+  const video = props.kind === "video";
+  const rotate = props.fullscreen && props.rotatable;
   const [scrub, setScrub] = useState<number | null>(null);
   const [skipText, setSkipText] = useState<string | null>(null);
-  const pills = width >= PILLS_MIN_WIDTH;
+  const length = shuttleClock(props.d);
+  const { pills, time } = video
+    ? shuttleVideoDeckLayout({ width, length, rotate, fontScale })
+    : ({ pills: width >= PILLS_MIN_WIDTH, time: "full" } as const);
   const toggle = (next: ShuttlePanel) => props.onPanel(panel === next ? null : next);
   const commitSkip = () => {
     if (skipText === null) return;
@@ -245,49 +268,75 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
     );
   };
   const speedOn = props.rate !== 1 || panel === "speed";
+  const elapsed = shuttleClock(scrub ?? props.t);
+  const timeClass = "font-t3-medium text-[13px] tabular-nums";
+  const jumpButton = (direction: -1 | 1, label: string) => (
+    <DeckButton
+      label={label}
+      icon={
+        <SkipIcon
+          direction={direction}
+          seconds={props.skip}
+          size={20}
+          ink={props.floating ? "white" : "foreground"}
+        />
+      }
+      tone={tone}
+      floating={props.floating}
+      onPress={() => props.onJump(direction)}
+    />
+  );
+  const SettingsFrame = props.maxHeight === undefined ? Fragment : PanelScroll;
   const card = `mx-1 mt-2 mb-1 rounded-xl border ${tone.border} ${tone.panel}`;
   return (
     <View
       onLayout={(event) => setWidth(Math.round(event.nativeEvent.layout.width))}
       className={`px-2 ${props.floating ? "" : `pb-1 ${tone.panel}`}`}
+      style={{ maxHeight: props.maxHeight }}
     >
       {panel === "settings" ? (
-        // Claims its own touches: a tap between the settings must not count as a tap on the picture behind.
-        <View className={`${card} gap-2 p-3`} onStartShouldSetResponder={() => true}>
-          <View className="flex-row items-center gap-2">
-            <Text className={`flex-1 text-sm ${tone.text}`}>{gt`Skip`}</Text>
-            <TextInput
-              accessibilityLabel={gt`Skip length in seconds`}
-              value={skipText ?? String(props.skip)}
-              onChangeText={(text) => setSkipText(text.replace(/\D/g, "").slice(0, 2))}
-              onBlur={commitSkip}
-              onSubmitEditing={commitSkip}
-              keyboardType="number-pad"
-              returnKeyType="done"
-              maxLength={2}
-              selectTextOnFocus
-              className={`h-[34px] w-12 rounded-md border px-2 text-center text-base ${tone.border} ${tone.text}`}
-            />
-            <Text className={`text-sm ${tone.muted}`}>s</Text>
-          </View>
-          <Text className={`text-xs ${tone.muted}`}>
-            {gt`The back and forward buttons and double-taps on the picture's sides jump this many seconds (1–99)`}
-          </Text>
-          <View className="flex-row items-center">
-            <Text className={`flex-1 text-sm ${tone.text}`}>{gt`Loop`}</Text>
-            <Switch accessibilityLabel={gt`Loop`} value={props.loop} onValueChange={props.onLoop} />
-          </View>
-          {props.kind === "video" ? (
+        <SettingsFrame>
+          {/* Claims its own touches: a tap between the settings must not count as a tap on the picture behind. */}
+          <View className={`${card} gap-2 p-3`} onStartShouldSetResponder={() => true}>
+            <View className="flex-row items-center gap-2">
+              <Text className={`flex-1 text-sm ${tone.text}`}>{gt`Skip`}</Text>
+              <TextInput
+                accessibilityLabel={gt`Skip length in seconds`}
+                value={skipText ?? String(props.skip)}
+                onChangeText={(text) => setSkipText(text.replace(/\D/g, "").slice(0, 2))}
+                onBlur={commitSkip}
+                onSubmitEditing={commitSkip}
+                keyboardType="number-pad"
+                returnKeyType="done"
+                maxLength={2}
+                selectTextOnFocus
+                className={`h-[34px] w-12 rounded-md border px-2 text-center text-base ${tone.border} ${tone.text}`}
+              />
+              <Text className={`text-sm ${tone.muted}`}>s</Text>
+            </View>
+            <Text className={`text-xs ${tone.muted}`}>
+              {gt`The back and forward buttons and double-taps on the picture's sides jump this many seconds (1–99)`}
+            </Text>
             <View className="flex-row items-center">
-              <Text className={`flex-1 text-sm ${tone.text}`}>{gt`Dark mode`}</Text>
+              <Text className={`flex-1 text-sm ${tone.text}`}>{gt`Loop`}</Text>
               <Switch
-                accessibilityLabel={gt`Dark mode`}
-                value={props.dark}
-                onValueChange={props.onDark}
+                accessibilityLabel={gt`Loop`}
+                value={props.loop}
+                onValueChange={props.onLoop}
               />
             </View>
-          ) : null}
-        </View>
+            {props.kind === "video" ? (
+              <View className="flex-row items-center">
+                <Text className={`flex-1 text-sm ${tone.text}`}>{gt`Dark mode`}</Text>
+                <Switch
+                  accessibilityLabel={gt`Dark mode`}
+                  value={props.dark}
+                  onValueChange={props.onDark}
+                />
+              </View>
+            ) : null}
+          </View>
+        </SettingsFrame>
       ) : null}
       {panel === "speed" && !pills ? (
         <View
@@ -298,17 +347,27 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
           {PRESETS.map(pill)}
         </View>
       ) : null}
-      <SeekBar
-        t={props.t}
-        d={props.d}
-        tone={tone}
-        frame={props.floating ? "h-[34px] justify-end pb-[9px]" : "h-[34px] justify-center"}
-        onSeek={props.onSeek}
-        onScrub={(t) => {
-          setScrub(t);
-          props.onScrub(t);
-        }}
-      />
+      <View className="flex-row items-center gap-2">
+        {time === "seekLine" ? (
+          <Text className={`${timeClass} ${tone.text}`}>{elapsed}</Text>
+        ) : null}
+        <View className="flex-1">
+          <SeekBar
+            t={props.t}
+            d={props.d}
+            tone={tone}
+            floating={props.floating}
+            onSeek={props.onSeek}
+            onScrub={(t) => {
+              setScrub(t);
+              props.onScrub(t);
+            }}
+          />
+        </View>
+        {time === "seekLine" ? (
+          <Text className={`${timeClass} ${tone.muted}`}>{length}</Text>
+        ) : null}
+      </View>
       <View
         className="flex-row items-center"
         style={props.floating ? { paddingBottom: FLOATING_DECK_REACH } : null}
@@ -320,6 +379,8 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
           floating={props.floating}
           onPress={props.onPlayPause}
         />
+        {video ? jumpButton(-1, gt`Back ${{ seconds: props.skip }} seconds`) : null}
+        {video ? jumpButton(1, gt`Forward ${{ seconds: props.skip }} seconds`) : null}
         <DeckButton
           label={props.muted ? gt`Unmute` : gt`Mute`}
           icon={props.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
@@ -328,10 +389,12 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
           size={16}
           onPress={props.onMute}
         />
-        <Text className={`ml-1 font-t3-medium text-[13px] tabular-nums ${tone.text}`}>
-          {shuttleClock(scrub ?? props.t)}
-          <Text className={tone.muted}>{` / ${shuttleClock(props.d)}`}</Text>
-        </Text>
+        {time === "seekLine" ? null : (
+          <Text className={`ml-1 ${timeClass} ${tone.text}`}>
+            {elapsed}
+            {time === "full" ? <Text className={tone.muted}>{` / ${length}`}</Text> : null}
+          </Text>
+        )}
         <View className="flex-1" />
         {pills ? (
           <View
@@ -363,7 +426,7 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
           active={panel === "settings"}
           onPress={() => toggle("settings")}
         />
-        {props.fullscreen && props.rotatable ? (
+        {rotate ? (
           <DeckButton
             label={gt`Rotate`}
             icon="rotate.right"
@@ -428,76 +491,16 @@ export function SkipIcon(props: {
   );
 }
 
-/**
- * The centre row over the picture: back, play/pause and forward, on round shades. The small player's arrangements have
- * 44 pt discs; stacked puts the skips under play/pause.
- */
-export function ShuttleCenterRow(props: {
-  readonly playing: boolean;
-  readonly buffering: boolean;
-  readonly skip: number;
-  readonly arrangement?: FloatingControlsFit["arrangement"];
-  readonly onPlayPause: () => void;
-  readonly onSkip: (direction: -1 | 1) => void;
-}) {
-  const gt = useGT();
-  const { arrangement = "full" } = props;
-  const compact = arrangement !== "full";
-  const shade = "rgba(16,18,22,0.6)";
-  const disc = "items-center justify-center rounded-full active:opacity-70";
-  const skipDisc = `${compact ? "size-[44px]" : "size-[52px]"} ${disc}`;
-  const glyph = compact ? 20 : 28;
-  const skipButton = (direction: -1 | 1, label: string) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={() => props.onSkip(direction)}
-      className={skipDisc}
-      style={{ backgroundColor: shade }}
-    >
-      <SkipIcon direction={direction} seconds={props.skip} size={glyph} />
-    </Pressable>
-  );
-  const back = skipButton(-1, gt`Back ${{ seconds: props.skip }} seconds`);
-  const forward = skipButton(1, gt`Forward ${{ seconds: props.skip }} seconds`);
-  const play = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={props.playing ? gt`Pause` : gt`Play`}
-      onPress={props.onPlayPause}
-      className={`${compact ? "size-[44px]" : "size-16"} ${disc}`}
-      style={{ backgroundColor: shade }}
-    >
-      {props.buffering ? (
-        <ActivityIndicator color="#ffffff" />
-      ) : (
-        <SymbolView
-          name={symbol(props.playing ? "pause.fill" : "play.fill")}
-          size={glyph}
-          tintColorClassName="accent-white"
-          type="monochrome"
-        />
-      )}
-    </Pressable>
-  );
-  const gap = compact ? "gap-[8px]" : "gap-7";
-  if (arrangement === "playOnly") return play;
-  if (arrangement === "stacked") {
-    return (
-      <View pointerEvents="box-none" className={`items-center ${gap}`}>
-        {play}
-        <View pointerEvents="box-none" className={`flex-row ${gap}`}>
-          {back}
-          {forward}
-        </View>
-      </View>
-    );
-  }
+/** Over the middle of a picture that waits for data. Takes no touches. */
+export function ShuttleSpinner() {
   return (
-    <View pointerEvents="box-none" className={`flex-row items-center ${gap}`}>
-      {back}
-      {play}
-      {forward}
+    <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+      <View
+        className="size-16 items-center justify-center rounded-full"
+        style={{ backgroundColor: "rgba(16,18,22,0.6)" }}
+      >
+        <ActivityIndicator color="#ffffff" />
+      </View>
     </View>
   );
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cornerAfterRelease,
   cornerPosition,
-  floatingControlsFit,
+  floatingOpenBox,
   floatingPlayerFits,
   floatingPlayerSize,
   inlinePlayerOnScreen,
@@ -33,34 +33,6 @@ describe("floating player geometry", () => {
     expect(floatingPlayerSize(20)).toEqual({ width: 378, height: 80 });
   });
 
-  it("gives every control a finger's width of its own, at every shape of picture", () => {
-    for (const aspect of [0.2, 9 / 16, 3 / 4, 1, 4 / 3, 16 / 9, 21 / 9, 2.9, 3.4, 4, 4.5, 20]) {
-      const size = floatingPlayerSize(aspect);
-      const { fullscreen, close, row, seek } = floatingControlsFit(size);
-      const boxes = [fullscreen, close, row, seek];
-      for (const [index, box] of boxes.entries()) {
-        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
-        expect(Math.min(box.x, box.y)).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
-        expect(box.y + box.height).toBeLessThanOrEqual(size.height);
-        for (const other of boxes.slice(index + 1)) {
-          const apart =
-            box.x + box.width <= other.x ||
-            other.x + other.width <= box.x ||
-            box.y + box.height <= other.y ||
-            other.y + other.height <= box.y;
-          expect(apart, `${aspect}`).toBe(true);
-        }
-      }
-    }
-    // A phone's screen recording is too narrow for three buttons side by side.
-    expect(floatingControlsFit({ width: 131, height: 284 }).arrangement).toBe("stacked");
-    expect(floatingControlsFit({ width: 378, height: 80 })).toMatchObject({
-      arrangement: "playOnly",
-      time: false,
-    });
-  });
-
   it("leaves the pill in windows as narrow as a phone", () => {
     expect(floatingPlayerFits({ width: 810, height: 1080 })).toBe(true);
     expect(floatingPlayerFits({ width: 535, height: 810 })).toBe(false);
@@ -87,6 +59,24 @@ describe("floating player geometry", () => {
 
   it("never goes above the top when the bars leave no room", () => {
     expect(cornerPosition(landscape, "bottomRight", 600).y).toBe(43);
+  });
+
+  it("opens the deck above the bars and keyboard, taking the room from the picture where there is too little", () => {
+    const portrait = { ...landscape, size: { width: 160, height: 284 } };
+    expect(floatingOpenBox(portrait, "bottomRight", 0, 78)).toMatchObject({
+      width: 378,
+      height: 362,
+      picture: 284,
+    });
+    const settings = floatingOpenBox(portrait, "bottomRight", 320, 268);
+    expect(settings).toMatchObject({ height: 326, picture: 58, deckMax: 282 });
+    const { y } = cornerPosition({ ...landscape, size: settings }, "bottomRight", 320);
+    expect(y).toBe(43);
+    expect(y + settings.height).toBe(810 - (130 + 300) - 11);
+    // Growing keeps the edges at its corner where they rest.
+    expect(
+      cornerPosition({ ...landscape, size: settings }, "bottomRight", 320, portrait.size),
+    ).toEqual({ x: 1080 - 11 - 160, y: 810 - (130 + 300) - 11 - 284 });
   });
 
   it("goes to the nearest corner when let go, and to the one it is thrown at", () => {

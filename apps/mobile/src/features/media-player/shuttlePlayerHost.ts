@@ -44,25 +44,38 @@ export function shuttleDarkScope(scope: ShuttleThreadScope | null): ShuttleDarkS
 /** Deck heights before the deck is measured (a phone-width player at the default text size). */
 export const SHUTTLE_DEFAULT_DECK = { video: 82, audio: 86 } as const;
 
+/** The video deck's padding and its buttons side by side; everything but speed is 36 pt wide whatever the text size. */
+export function shuttleVideoDeckButtons(input: {
+  readonly rotate: boolean;
+  readonly fontScale: number;
+}): number {
+  return 16 + (input.rotate ? 7 : 6) * 36 + Math.max(40, speedWidth(input.fontScale));
+}
+
+/** "2.5×", the widest speed, in its button. */
+const speedWidth = (fontScale: number) => 12 + 26 * fontScale;
+
 /**
- * The size of a player laid out in a column: the picture at the video's shape (16:9 until known) with the
- * deck under it, as wide as the column allows; a tall picture is held to `maxPictureHeight` and narrows instead. Audio
- * is the deck alone. `extra` is room an open speed menu or settings panel takes below the deck.
+ * How a video deck `width` points wide fits its row without dropping or shrinking a button: the speeds side by side give
+ * way to one button, then the length of the video goes, then the time moves up beside the seek line.
  */
-export function shuttleIntrinsicSize(input: {
-  readonly kind: ShuttlePlayerKind;
-  readonly availableWidth: number;
-  readonly aspect: number | null;
-  readonly deck: number;
-  readonly extra: number;
-  readonly maxPictureHeight: number;
-}): { readonly width: number; readonly height: number } {
-  const width = Math.max(0, input.availableWidth);
-  if (input.kind === "audio") return { width, height: Math.ceil(input.deck + input.extra) };
-  const aspect = input.aspect ?? 16 / 9;
-  const picture = Math.min(width / aspect, Math.max(0, input.maxPictureHeight));
-  return {
-    width: Math.floor(Math.min(width, picture * aspect)),
-    height: Math.ceil(picture + input.deck + input.extra),
-  };
+export function shuttleVideoDeckLayout(input: {
+  readonly width: number;
+  /** The video's length as the deck writes it; the time played is never wider. */
+  readonly length: string;
+  readonly rotate: boolean;
+  readonly fontScale: number;
+}): { readonly pills: boolean; readonly time: "full" | "elapsed" | "seekLine" } {
+  const { width, length, fontScale } = input;
+  const buttons = shuttleVideoDeckButtons(input);
+  const colons = length.split(":").length - 1;
+  // The font's widest digit, colon and " / " at 13 pt, and the gap before the time.
+  const elapsed = ((length.length - colons) * 9 + colons * 3) * fontScale;
+  const full = 4 + elapsed * 2 + 12 * fontScale;
+  const speeds = 6 * Math.max(36, speedWidth(fontScale)) + 10;
+  if (width >= buttons - Math.max(40, speedWidth(fontScale)) + speeds + full) {
+    return { pills: true, time: "full" };
+  }
+  if (width >= buttons + full) return { pills: false, time: "full" };
+  return { pills: false, time: width >= buttons + 4 + elapsed ? "elapsed" : "seekLine" };
 }

@@ -1,3 +1,5 @@
+import { SHUTTLE_DEFAULT_DECK } from "./shuttlePlayerHost";
+
 /**
  * Where the iPad's floating video sits. Positions are the picture's top-left corner in the window. The functions marked
  * "worklet" also run on the UI thread, while the picture is dragged and while the keyboard moves.
@@ -45,7 +47,6 @@ export const FLOATING_MARGIN = 11;
 const PICTURE_WIDTH = 378;
 const PICTURE_AREA = (PICTURE_WIDTH * PICTURE_WIDTH * 9) / 16;
 const PICTURE_MAX_HEIGHT = 284;
-// Both 44 pt buttons fit side by side, and over a third of a wide strip stays clear for dragging and tapping.
 const PICTURE_MIN_WIDTH = 120;
 const PICTURE_MIN_HEIGHT = 80;
 
@@ -73,92 +74,79 @@ export function floatingPlayerSize(aspect: number | null): FloatingSize {
   };
 }
 
-/** The least a finger is given to hit, in points. */
-const TARGET = 44;
-/** ShuttleCenterRow: its full size, compact, and compact with the skips under play/pause. */
-const ROW = { width: 224, height: 64 };
-const COMPACT_ROW = { width: 148, height: TARGET };
-const STACKED_ROW = { width: 96, height: 96 };
-/** Clear of the picture's sides, so the seek line's knob shows whole at both ends. */
-const SEEK_INSET = 12;
-
-type Box = FloatingPoint & FloatingSize;
-
-/** Touch areas inside the picture; none overlap. */
-export interface FloatingControlsFit {
-  readonly fullscreen: Box;
-  readonly close: Box;
-  readonly row: Box;
-  readonly arrangement: "full" | "compact" | "stacked" | "playOnly";
-  readonly seek: Box;
-  readonly time: boolean;
+/** The most of the window's height a player at `corner` may take, above whatever is under it there. */
+function cornerRoom(geometry: FloatingGeometry, corner: FloatingCorner, keyboard: number): number {
+  const { window, insets, obstacles, size } = geometry;
+  const { x } = cornerPosition(geometry, corner, keyboard);
+  const foot = footUnder(insets.bottom, obstacles, x, size.width, keyboard);
+  return window.height - insets.top - foot - 2 * FLOATING_MARGIN;
 }
 
+/** The least of the picture that stays over the deck: the close button's height. */
+const PICTURE_STRIP = 44;
+
 /**
- * Where the controls go over a picture of `size`: full screen and close in the top corners, play/pause and the skips in
- * the middle, the seek line along the foot. A strip too low for that loses the time and the skips.
+ * The player with its deck out, from its resting `geometry`: a wide picture's width whatever its shape, so the deck fits,
+ * and taller by the deck. Where that is too tall the picture gives way, and past that the deck's settings scroll.
  */
-export function floatingControlsFit(size: FloatingSize): FloatingControlsFit {
-  const { width, height } = size;
-  const target = (x: number, y: number) => ({ x, y, width: TARGET, height: TARGET });
-  if (height < 2 * TARGET) {
-    // A strip too low for two rows: everything in one.
-    const y = (height - TARGET) / 2;
-    const seekLeft = 2 * TARGET + SEEK_INSET;
-    return {
-      fullscreen: target(0, y),
-      row: target(TARGET, y),
-      seek: { ...target(seekLeft, y), width: width - TARGET - SEEK_INSET - seekLeft },
-      close: target(width - TARGET, y),
-      arrangement: "playOnly",
-      time: false,
-    };
-  }
-  const foot = height - TARGET;
-  const arrangement =
-    width < COMPACT_ROW.width
-      ? "stacked"
-      : width < ROW.width || foot - TARGET < ROW.height
-        ? "compact"
-        : "full";
-  const row = { full: ROW, compact: COMPACT_ROW, stacked: STACKED_ROW }[arrangement];
+export function floatingOpenBox(
+  geometry: FloatingGeometry,
+  corner: FloatingCorner,
+  keyboard: number,
+  deck: number,
+) {
+  const wide = { ...geometry, size: { ...geometry.size, width: PICTURE_WIDTH } };
+  const room = cornerRoom(wide, corner, keyboard);
+  const picture = Math.max(PICTURE_STRIP, Math.min(geometry.size.height, room - deck));
   return {
-    fullscreen: target(0, 0),
-    close: target(width - TARGET, 0),
-    // Centred, or between the corner buttons where the picture is low; only wide ones are.
-    row: {
-      ...row,
-      x: (width - row.width) / 2,
-      y: Math.min((height - row.height) / 2, foot - row.height),
-    },
-    arrangement,
-    seek: { x: SEEK_INSET, y: foot, width: width - 2 * SEEK_INSET, height: TARGET },
-    time: true,
+    width: PICTURE_WIDTH,
+    height: picture + deck,
+    picture,
+    deckMax: Math.max(SHUTTLE_DEFAULT_DECK.video, room - PICTURE_STRIP),
   };
 }
 
-/** The resting place for `corner`, above whatever is under it, with the keyboard `keyboard` points tall. */
+/** How far up from the window's bottom edge the bars and keyboard under a player at `x` reach. */
+function footUnder(
+  inset: number,
+  obstacles: ReadonlyArray<FloatingObstacle>,
+  x: number,
+  width: number,
+  keyboard: number,
+): number {
+  "worklet";
+  let foot = Math.max(inset, keyboard);
+  for (const bar of obstacles) {
+    if (bar.right <= x || bar.left >= x + width) continue;
+    const lift = bar.keyboardOverlap === null ? 0 : Math.max(0, keyboard - bar.keyboardOverlap);
+    foot = Math.max(foot, bar.height + lift);
+  }
+  return foot;
+}
+
+/**
+ * The resting place for `corner`, above whatever is under it, with the keyboard `keyboard` points tall. A player still
+ * growing to the geometry's size is `now` big, with the edges at its corner already in place.
+ */
 export function cornerPosition(
   geometry: FloatingGeometry,
   corner: FloatingCorner,
   keyboard: number,
+  now: FloatingSize = geometry.size,
 ): FloatingPoint {
   "worklet";
   const { window, insets, size, obstacles } = geometry;
   const minX = insets.left + FLOATING_MARGIN;
-  const x =
-    corner === "topLeft" || corner === "bottomLeft"
-      ? minX
-      : Math.max(minX, window.width - insets.right - FLOATING_MARGIN - size.width);
+  const isLeft = corner === "topLeft" || corner === "bottomLeft";
+  const restX = isLeft
+    ? minX
+    : Math.max(minX, window.width - insets.right - FLOATING_MARGIN - size.width);
+  const x = isLeft ? restX : restX + size.width - now.width;
   const top = insets.top + FLOATING_MARGIN;
   if (corner === "topLeft" || corner === "topRight") return { x, y: top };
-  let foot = Math.max(insets.bottom, keyboard);
-  for (const bar of obstacles) {
-    if (bar.right <= x || bar.left >= x + size.width) continue;
-    const lift = bar.keyboardOverlap === null ? 0 : Math.max(0, keyboard - bar.keyboardOverlap);
-    foot = Math.max(foot, bar.height + lift);
-  }
-  return { x, y: Math.max(top, window.height - foot - FLOATING_MARGIN - size.height) };
+  const foot = footUnder(insets.bottom, obstacles, restX, size.width, keyboard);
+  const restY = Math.max(top, window.height - foot - FLOATING_MARGIN - size.height);
+  return { x, y: restY + size.height - now.height };
 }
 
 /** The corner a picture let go at `from` with `velocity` (points per second) springs to. */
@@ -188,12 +176,7 @@ export function inlinePlayerOnScreen(
   keyboard: number,
 ): boolean {
   if (!(frame.width > 0 && frame.height > 0)) return false;
-  let foot = keyboard;
-  for (const bar of obstacles) {
-    if (bar.right <= frame.x || bar.left >= frame.x + frame.width) continue;
-    const lift = bar.keyboardOverlap === null ? 0 : Math.max(0, keyboard - bar.keyboardOverlap);
-    foot = Math.max(foot, bar.height + lift);
-  }
+  const foot = footUnder(0, obstacles, frame.x, frame.width, keyboard);
   const wide = Math.min(window.width, frame.x + frame.width) - Math.max(0, frame.x);
   const tall = Math.min(window.height - foot, frame.y + frame.height) - Math.max(0, frame.y);
   return wide > 0 && tall > 0 && (wide * tall) / (frame.width * frame.height) >= 1 / 3;
