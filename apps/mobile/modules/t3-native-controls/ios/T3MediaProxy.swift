@@ -232,6 +232,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       guard let port = ensureListener() else { return nil }
       let found = scheme == "file" ? localEntry(key: key, file: target) : entry(key: key, upstream: target)
       guard let entry = found else { return nil }
+      // Only here: a tile on screen also brings each new link (`prefetch`), which would keep a dead file waiting for good.
+      forgetFailures(entry)
       return Self.address(entry, port: port)
     }
   }
@@ -339,7 +341,6 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private func entry(key: String, upstream: URL) -> Entry {
     if let id = idsByKey[key], let existing = entries[id] {
       existing.upstream = upstream
-      forgetFailures(existing)
       existing.lastUsed = Date()
       verify(existing)
       return existing
