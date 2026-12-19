@@ -25,6 +25,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
+import { rememberMediaHost } from "../features/media-player/shuttleMediaIdentity";
 import { appAtomRegistry } from "./atom-registry";
 import { environmentProjectCloneListAtom } from "./projectClones";
 import { environmentSession, usePreparedConnection } from "./session";
@@ -109,6 +110,9 @@ function useDerivedAssetUrlState(
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
         : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
   );
+  if (environmentId !== null && preparedConnection._tag === "Some") {
+    rememberMediaHost(preparedConnection.value.httpBaseUrl, environmentId);
+  }
   const shared =
     blocked ??
     assetUrlStateFromResult(
@@ -157,6 +161,7 @@ export function useRefreshAssetUrlSuccess(
     const result = await createUrl({ environmentId, input: { resource } });
     const connection = appAtomRegistry.get(connectionAtom);
     if (connection._tag === "None") return null;
+    rememberMediaHost(connection.value.httpBaseUrl, environmentId);
     const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
     return state._tag === "Success" ? state : null;
   };
@@ -184,6 +189,7 @@ export async function refreshAssetUrl(
   // A route can change while the query runs; resolve against the connection now current.
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
+  rememberMediaHost(connection.value.httpBaseUrl, environmentId);
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
   return state._tag === "Success" ? state.url : null;
 }

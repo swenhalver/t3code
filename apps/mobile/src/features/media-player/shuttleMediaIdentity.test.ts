@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mediaStreamKey, shuttleMediaIdentity } from "./shuttleMediaIdentity";
+import { mediaStreamKey, rememberMediaHost, shuttleMediaIdentity } from "./shuttleMediaIdentity";
 
 const claims = (value: Record<string, unknown>) =>
   btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -37,9 +37,20 @@ describe("mediaStreamKey", () => {
     `/api/assets/${claims({ version: 1, kind: "media-file-exact", filePath: "/shoot/a.mp4", device: "1", inode, expiresAt })}.sig${expiresAt}/a.mp4`;
 
   it("keeps a file's cache across signatures and routes, but not once the file was replaced", () => {
+    rememberMediaHost("http://192.168.1.2:3773/", "mac");
+    rememberMediaHost("https://relay.example/", "mac");
     const key = mediaStreamKey(`http://192.168.1.2:3773${file("2", 1)}#t=12`);
     expect(mediaStreamKey(`https://relay.example${file("2", 2)}`)).toBe(key);
     expect(mediaStreamKey(`https://relay.example${file("3", 2)}`)).not.toBe(key);
+  });
+
+  it("does not believe a host that is no environment, nor mix environments", () => {
+    rememberMediaHost("https://pc.example/", "pc");
+    const keys = ["https://relay.example", "https://pc.example", "https://evil.example"].map(
+      (host) => mediaStreamKey(`${host}${file("2", 1)}`),
+    );
+    expect(new Set(keys).size).toBe(3);
+    expect(keys[2]).toBe(`https://evil.example${file("2", 1)}`);
   });
 
   it("never shares a cache between files it cannot tell apart", () => {

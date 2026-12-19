@@ -563,21 +563,21 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
         if let job = job(reader.entry, from: reader.chunk, run: Self.demandRun, .demand) { return job }
       }
     }
-    if let spot, running[.ahead, default: 0] < 2 {
-      let aheadBytes = diskIsShort ? Self.shortDiskAheadBytes : Self.aheadBytes
-      let end = min(spot.position + 1 + aheadBytes / Self.chunkSize, spot.entry.chunkCount ?? 0)
-      if spot.start < end, let chunk = (spot.start..<end).first(where: { isFree(spot.entry, $0) }),
-         let job = job(spot.entry, from: chunk, run: min(Self.aheadRun, end - chunk), .ahead) {
-        return job
-      }
-      // Loaded to its end: then what was skipped, so going back needs no connection either.
-      if let count = spot.entry.chunkCount, end == count, count * Self.chunkSize <= aheadBytes,
-         let chunk = (0..<spot.start).first(where: { isFree(spot.entry, $0) }),
-         let job = job(spot.entry, from: chunk, run: min(Self.aheadRun, spot.start - chunk), .ahead) {
-        return job
-      }
-    }
+    if let spot, running[.ahead, default: 0] < 2, let job = nextAhead(spot) { return job }
     return transfers.isEmpty && waiting.isEmpty ? nextPrefetch() : nil
+  }
+
+  private func nextAhead(_ spot: Spot) -> Job? {
+    let aheadBytes = diskIsShort ? Self.shortDiskAheadBytes : Self.aheadBytes
+    let count = spot.entry.chunkCount ?? 0
+    let end = min(spot.position + 1 + aheadBytes / Self.chunkSize, count)
+    if spot.start < end, let chunk = (spot.start..<end).first(where: { isFree(spot.entry, $0) }) {
+      return job(spot.entry, from: chunk, run: min(Self.aheadRun, end - chunk), .ahead)
+    }
+    // Loaded to its end: then what was skipped, so going back needs no connection either.
+    guard end == count, count * Self.chunkSize <= aheadBytes,
+          let chunk = (0..<min(spot.start, count)).first(where: { isFree(spot.entry, $0) }) else { return nil }
+    return job(spot.entry, from: chunk, run: min(Self.aheadRun, spot.start - chunk), .ahead)
   }
 
   private func nextPrefetch() -> Job? {
