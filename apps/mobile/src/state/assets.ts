@@ -144,18 +144,20 @@ export function useRefreshAssetUrlSuccess(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ) {
-  const connection = usePreparedConnection(environmentId);
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
+  // Keeps the connection warm; the URL is resolved against the one current when asked, as a player may ask hours later.
+  usePreparedConnection(environmentId);
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     refresh: true,
     reportFailure: false,
   });
   return async () => {
-    if (environmentId === null || resource === null || httpBaseUrl === null) return null;
-    const state = assetUrlStateFromResult(
-      await createUrl({ environmentId, input: { resource } }),
-      httpBaseUrl,
-    );
+    if (environmentId === null || resource === null) return null;
+    const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
+    if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
+    const result = await createUrl({ environmentId, input: { resource } });
+    const connection = appAtomRegistry.get(connectionAtom);
+    if (connection._tag === "None") return null;
+    const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
     return state._tag === "Success" ? state : null;
   };
 }

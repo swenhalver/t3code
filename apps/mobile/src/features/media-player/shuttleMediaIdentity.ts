@@ -1,3 +1,5 @@
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+
 function decodeClaims(segment: string): Record<string, unknown> | null {
   try {
     const json = atob(segment.replace(/-/g, "+").replace(/_/g, "/"));
@@ -6,6 +8,36 @@ function decodeClaims(segment: string): Record<string, unknown> | null {
     return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
   } catch {
     return null;
+  }
+}
+
+function assetClaims(url: URL): Record<string, unknown> | null {
+  const match = /\/api\/assets\/([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+(?:\/[^/]*)?$/.exec(url.pathname);
+  return match?.[1] ? decodeClaims(match[1]) : null;
+}
+
+/**
+ * What the media cache files a URL's bytes under, across re-signed URLs, routes to the host and app launches. Stricter
+ * than shuttleMediaIdentity: a file replaced at the same path is another one.
+ */
+export function mediaStreamKey(src: string): string {
+  const uri = src.replace(/#.*$/, "");
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return uri;
+  }
+  const claims = assetClaims(url);
+  switch (claims?.kind) {
+    case "media-file-exact":
+      return JSON.stringify(["file", claims.device, claims.inode, claims.filePath]);
+    case "attachment":
+      return JSON.stringify(["attachment", claims.attachmentId]);
+    case SOURCE_CONTROL_MEDIA_ASSET:
+      return JSON.stringify(["source-control", claims.url]);
+    default:
+      return uri;
   }
 }
 
@@ -22,8 +54,7 @@ export function shuttleMediaIdentity(src: string): string | null {
   } catch {
     return null;
   }
-  const match = /\/api\/assets\/([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+(?:\/[^/]*)?$/.exec(url.pathname);
-  const claims = match?.[1] ? decodeClaims(match[1]) : null;
+  const claims = assetClaims(url);
   if (claims !== null) {
     const slash = (path: string) => path.replace(/\\/g, "/");
     if (claims.kind === "media-file-exact" && typeof claims.filePath === "string") {

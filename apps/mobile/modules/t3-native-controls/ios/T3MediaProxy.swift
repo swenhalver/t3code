@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 /// well ahead of the playhead with larger, parallel upstream requests, and it can fetch the start of a file before
 /// it is played. What to fetch next follows from who is reading where right now (see `nextJob`): a seek gets the whole
 /// link until it can play, then come other waiting readers, read-ahead and background prefetch (one at a time).
+/// A file that was started keeps loading to its end, paused or not, and stays on disk across launches until newer files
+/// need the room. A signed link that expired, or whose route is gone, is replaced by asking JS for a fresh one (`onRenew`).
 /// It also serves files on this device (drafts not sent yet), which the WebView cannot read from its http page.
 final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   static let shared = T3MediaProxy()
@@ -26,8 +28,17 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private static let requestTimeout: TimeInterval = 10
   /// How long dropped or refused requests are tried again before the player is told the file cannot be loaded.
   private static let giveUpAfter: TimeInterval = 60
-  private static let cacheBudget = 512 * 1024 * 1024
-  private static let aheadBytes = 32 * 1024 * 1024
+  /// How long a link the server refuses may wait for a fresh one that works.
+  private static let giveUpRefusedAfter: TimeInterval = 20
+  private static let renewEvery: TimeInterval = 5
+  private static let cacheBudget = 4 * 1024 * 1024 * 1024
+  /// The cache gives way rather than leave the device less than this.
+  private static let spareDisk = 2 * 1024 * 1024 * 1024
+  /// Enough for nearly every file to load to its end; a longer one loads this far past the playhead.
+  private static let aheadBytes = 1024 * 1024 * 1024
+  private static let shortDiskAheadBytes = 32 * 1024 * 1024
+  private static let openFiles = 16
+  private static let sampleSize = 16 * 1024
 
   private enum Priority { case demand, ahead, prefetch }
 
@@ -53,6 +64,11 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var failures = 0
     var failingSince: Date?
     var retryAt = Date.distantPast
+    /// When JS was last asked for a fresh link, and when one came.
+    var renewAskedAt = Date.distantPast
+    var renewedAt = Date.distantPast
+    /// The link through which the cached bytes were last compared with the file.
+    var checked: URL?
     /// A file on this device: read in place (never written, never evicted), every chunk present.
     var local = false
 
@@ -122,6 +138,16 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     }
   }
 
+  /// What the next launch needs to know about a cached file, kept next to it.
+  private struct Record: Codable {
+    let key: String
+    let size: Int
+    let contentType: String
+    let lastUsed: Date
+    /// Start and end (exclusive) of each run of chunks.
+    let runs: [[Int]]
+  }
+
   private final class Transfer {
     let job: Job
     let task: URLSessionDataTask
@@ -130,6 +156,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     var ok = false
     /// Trying again cannot help: the server refused, or its answer or the disk makes no sense.
     var rejected = false
+    /// The server does not accept this link (any more); a fresh one may work.
+    var refused = false
 
     init(job: Job, task: URLSessionDataTask) {
       self.job = job
@@ -151,6 +179,9 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private var seeking = false
   private var seeks = 0
   private var prefetching: [Entry] = []
+  private var unsaved: [Entry] = []
+  private var saveScheduled = false
+  private var diskIsShort = false
   private let directory: URL
   private lazy var session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
@@ -168,17 +199,23 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   var onFailure: ((URL) -> Void)?
   /// Called with the loopback URL of a file whose bytes arrive again after failed requests.
   var onRecovery: ((URL) -> Void)?
+  /// Called with the key of a file whose link stopped working; `renewed` takes the answer.
+  var onRenew: ((String) -> Void)?
+  /// Called with the loopback URL of a file that turned out to have changed; its old bytes are gone.
+  var onReplaced: ((URL) -> Void)?
 
   override private init() {
     directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("t3-media", isDirectory: true)
     super.init()
-    try? FileManager.default.removeItem(at: directory)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    NotificationCenter.default.addObserver(
-      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
-    ) { [weak self] _ in
-      self?.queue.async { _ = self?.ensureListener() }
+    restore()
+    let center = NotificationCenter.default
+    center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.wake()
+    }
+    center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.queue.async { self?.save() }
     }
   }
 
@@ -205,6 +242,71 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       self.seeking = pending
       if pending { self.seeks += 1 }
     }
+  }
+
+  /// The app may have been suspended for hours: iOS can have closed the listener's socket without a word, and time spent
+  /// suspended says nothing about whether a file can be fetched. Calls `done` once the loopback URLs answer again.
+  func wake(_ done: (() -> Void)? = nil) {
+    queue.async {
+      for entry in self.entries.values where entry.failingSince != nil {
+        self.forgetFailures(entry)
+        entry.renewAskedAt = .distantPast
+      }
+      self.pump()
+      guard let listener = self.listener, let port = NWEndpoint.Port(rawValue: self.port), self.port != 0 else {
+        _ = self.ensureListener()
+        done?()
+        return
+      }
+      let probe = NWConnection(host: .ipv4(.loopback), port: port, using: .tcp)
+      var settled = false
+      let settle = { (alive: Bool) in
+        guard !settled else { return }
+        settled = true
+        probe.cancel()
+        if !alive, self.listener === listener {
+          listener.cancel()
+          self.listener = nil
+        }
+        _ = self.ensureListener()
+        done?()
+      }
+      probe.stateUpdateHandler = { state in
+        switch state {
+        case .ready: settle(true)
+        case .waiting, .failed: settle(false)
+        default: break
+        }
+      }
+      probe.start(queue: self.queue)
+      self.queue.asyncAfter(deadline: .now() + 1) { settle(false) }
+    }
+  }
+
+  /// `url` as it is now: the port changes if another process took it while the listener was gone.
+  func current(_ url: URL) -> URL {
+    queue.sync {
+      guard let id = Self.id(inPath: url.path), let entry = entries[id], let port = ensureListener() else { return url }
+      return URL(string: Self.address(entry, port: port)) ?? url
+    }
+  }
+
+  /// JS's answer to `onRenew`: a fresh link to the same file.
+  func renewed(key: String, upstream: String) {
+    guard let target = URL(string: upstream) else { return }
+    queue.async {
+      guard let id = self.idsByKey[key], let entry = self.entries[id], !entry.local else { return }
+      entry.upstream = target
+      entry.renewedAt = Date()
+      entry.retryAt = .distantPast
+      self.verify(entry)
+      self.pump()
+    }
+  }
+
+  private static func id(inPath path: String) -> String? {
+    guard path.hasPrefix("/m/") else { return nil }
+    return path.dropFirst(3).split(separator: ".").first.map(String.init)
   }
 
   private static func address(_ entry: Entry, port: UInt16) -> String {
@@ -237,10 +339,9 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private func entry(key: String, upstream: URL) -> Entry {
     if let id = idsByKey[key], let existing = entries[id] {
       existing.upstream = upstream
-      existing.failures = 0
-      existing.failingSince = nil
-      existing.retryAt = .distantPast
+      forgetFailures(existing)
       existing.lastUsed = Date()
+      verify(existing)
       return existing
     }
     let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -248,6 +349,109 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     entries[id] = created
     idsByKey[key] = id
     return created
+  }
+
+  private func forgetFailures(_ entry: Entry) {
+    entry.failures = 0
+    entry.failingSince = nil
+    entry.retryAt = .distantPast
+  }
+
+  private func discard(_ entry: Entry) {
+    entry.have.removeAll()
+    entry.checked = nil
+    try? entry.file?.close()
+    entry.file = nil
+    try? FileManager.default.removeItem(at: entry.path)
+    try? FileManager.default.removeItem(at: entry.path.appendingPathExtension("json"))
+  }
+
+  private func replaced(_ entry: Entry) {
+    discard(entry)
+    if let url = URL(string: Self.address(entry, port: port)) { onReplaced?(url) }
+  }
+
+  /// A file can be written again under the same link, and the server sends nothing that tells. So the first use of each
+  /// new link compares the size and three samples of what is cached with the file, while the cache already plays.
+  private func verify(_ entry: Entry) {
+    guard !entry.local, entry.checked != entry.upstream, let size = entry.size, !entry.have.isEmpty else { return }
+    let link = entry.upstream
+    entry.checked = link
+    let cached = entry.have.sorted()
+    for chunk in Set([cached[0], cached[cached.count / 2], cached[cached.count - 1]]) {
+      let offset = chunk * Self.chunkSize
+      let length = min(Self.sampleSize, size - offset)
+      guard length > 0 else { continue }
+      var request = URLRequest(url: link)
+      request.setValue("bytes=\(offset)-\(offset + length - 1)", forHTTPHeaderField: "Range")
+      request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+      session.dataTask(with: request) { [weak self] data, response, _ in
+        guard let self, entry.checked == link else { return }
+        guard let data, let http = response as? HTTPURLResponse, http.statusCode == 206 || http.statusCode == 416 else {
+          entry.checked = nil
+          return
+        }
+        guard entry.size == size, entry.have.contains(chunk) else { return }
+        let total = (http.value(forHTTPHeaderField: "Content-Range") ?? "").split(separator: "/").last.flatMap { Int($0) }
+        let same = http.statusCode == 206 && total == size && data == self.read(entry, offset: offset, length: length)
+        if !same {
+          self.replaced(entry)
+          self.pump()
+        }
+      }.resume()
+    }
+  }
+
+  // MARK: - Kept across launches
+
+  private func restore() {
+    let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+    var known = Set<String>()
+    for file in files where file.pathExtension == "json" {
+      let id = file.deletingPathExtension().lastPathComponent
+      let path = directory.appendingPathComponent(id)
+      guard let data = try? Data(contentsOf: file), let record = try? JSONDecoder().decode(Record.self, from: data),
+            let size = Self.saneSize(record.size), FileManager.default.fileExists(atPath: path.path),
+            // No link yet: the first use brings one.
+            let nowhere = URL(string: "http://127.0.0.1:9/") else { continue }
+      let entry = Entry(id: id, key: record.key, upstream: nowhere, path: path)
+      entry.size = size
+      entry.contentType = record.contentType
+      entry.lastUsed = record.lastUsed
+      let count = entry.chunkCount ?? 0
+      for run in record.runs where run.count == 2 && run[0] >= 0 && run[0] < run[1] && run[1] <= count {
+        entry.have.formUnion(run[0]..<run[1])
+      }
+      entries[id] = entry
+      idsByKey[record.key] = id
+      known.insert(id)
+    }
+    for file in files where !known.contains(file.deletingPathExtension().lastPathComponent) {
+      try? FileManager.default.removeItem(at: file)
+    }
+  }
+
+  private func saveSoon(_ entry: Entry) {
+    if !unsaved.contains(where: { $0 === entry }) { unsaved.append(entry) }
+    guard !saveScheduled else { return }
+    saveScheduled = true
+    queue.asyncAfter(deadline: .now() + 2) {
+      self.saveScheduled = false
+      self.save()
+    }
+  }
+
+  private func save() {
+    for entry in unsaved {
+      guard let size = entry.size, !entry.have.isEmpty else { continue }
+      var runs: [[Int]] = []
+      for chunk in entry.have.sorted() {
+        if let last = runs.last, last[1] == chunk { runs[runs.count - 1][1] = chunk + 1 } else { runs.append([chunk, chunk + 1]) }
+      }
+      let record = Record(key: entry.key, size: size, contentType: entry.contentType, lastUsed: entry.lastUsed, runs: runs)
+      try? JSONEncoder().encode(record).write(to: entry.path.appendingPathExtension("json"), options: .atomic)
+    }
+    unsaved = []
   }
 
   private func localEntry(key: String, file: URL) -> Entry? {
@@ -271,12 +475,23 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     return created
   }
 
-  private func write(_ data: Data, at offset: Int, to entry: Entry) -> Bool {
-    if entry.file == nil {
-      FileManager.default.createFile(atPath: entry.path.path, contents: nil)
-      entry.file = try? FileHandle(forUpdating: entry.path)
+  /// Opened when needed, and only a few at a time: the cache can hold more files than an app may have open.
+  private func open(_ entry: Entry) -> FileHandle? {
+    if let file = entry.file { return file }
+    let idle = entries.values.filter { !$0.local && $0.file != nil }.sorted { $0.lastUsed > $1.lastUsed }
+    for other in idle.dropFirst(Self.openFiles - 1) {
+      try? other.file?.close()
+      other.file = nil
     }
-    guard let file = entry.file else { return false }
+    entry.file = try? FileHandle(forUpdating: entry.path)
+    return entry.file
+  }
+
+  private func write(_ data: Data, at offset: Int, to entry: Entry) -> Bool {
+    if entry.have.isEmpty, entry.file == nil {
+      FileManager.default.createFile(atPath: entry.path.path, contents: nil)
+    }
+    guard let file = open(entry) else { return false }
     do {
       try file.seek(toOffset: UInt64(offset))
       try file.write(contentsOf: data)
@@ -287,7 +502,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   }
 
   private func read(_ entry: Entry, offset: Int, length: Int) -> Data? {
-    guard let file = entry.file else { return nil }
+    guard let file = open(entry) else { return nil }
     do {
       try file.seek(toOffset: UInt64(offset))
       return try file.read(upToCount: length)
@@ -299,15 +514,16 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
   private func evictIfNeeded() {
     let cached = entries.values.filter { !$0.local }
     var total = cached.reduce(0) { $0 + $1.have.count * Self.chunkSize }
-    guard total > Self.cacheBudget else { return }
+    let disk = try? FileManager.default.attributesOfFileSystem(forPath: directory.path)
+    let free = (disk?[.systemFreeSize] as? NSNumber)?.intValue ?? Self.cacheBudget
+    diskIsShort = free < Self.spareDisk
+    let budget = min(Self.cacheBudget, max(0, total + free - Self.spareDisk))
+    guard total > budget else { return }
     for entry in cached.sorted(by: { $0.lastUsed < $1.lastUsed })
     where spot?.entry !== entry && !readers.values.contains(where: { $0.entry === entry }) {
       total -= entry.have.count * Self.chunkSize
-      entry.have.removeAll()
-      try? entry.file?.close()
-      entry.file = nil
-      try? FileManager.default.removeItem(at: entry.path)
-      if total <= Self.cacheBudget { return }
+      discard(entry)
+      if total <= budget { return }
     }
   }
 
@@ -348,9 +564,16 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       }
     }
     if let spot, running[.ahead, default: 0] < 2 {
-      let end = min(spot.position + 1 + Self.aheadBytes / Self.chunkSize, spot.entry.chunkCount ?? 0)
+      let aheadBytes = diskIsShort ? Self.shortDiskAheadBytes : Self.aheadBytes
+      let end = min(spot.position + 1 + aheadBytes / Self.chunkSize, spot.entry.chunkCount ?? 0)
       if spot.start < end, let chunk = (spot.start..<end).first(where: { isFree(spot.entry, $0) }),
          let job = job(spot.entry, from: chunk, run: min(Self.aheadRun, end - chunk), .ahead) {
+        return job
+      }
+      // Loaded to its end: then what was skipped, so going back needs no connection either.
+      if let count = spot.entry.chunkCount, end == count, count * Self.chunkSize <= aheadBytes,
+         let chunk = (0..<spot.start).first(where: { isFree(spot.entry, $0) }),
+         let job = job(spot.entry, from: chunk, run: min(Self.aheadRun, spot.start - chunk), .ahead) {
         return job
       }
     }
@@ -469,24 +692,45 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     let entry = transfer.job.entry
     let chunks = transfer.job.chunks.clamped(to: 0..<(entry.chunkCount ?? Int.max))
     entry.busy.subtract(transfer.job.chunks)
-    if completed, chunks.allSatisfy(entry.have.contains) { evictIfNeeded() } else { failed(entry, refused: transfer.rejected) }
+    if completed, chunks.allSatisfy(entry.have.contains) {
+      evictIfNeeded()
+    } else if transfer.task.originalRequest?.url == entry.upstream {
+      failed(entry, transfer)
+    }
     pump()
   }
 
+  /// Asks JS for a fresh link, for a file someone plays.
+  private func renew(_ entry: Entry) {
+    guard entry.renewAskedAt.timeIntervalSinceNow < -Self.renewEvery else { return }
+    entry.renewAskedAt = Date()
+    onRenew?(entry.key)
+  }
+
+  private func isWanted(_ entry: Entry) -> Bool {
+    spot?.entry === entry || readers.values.contains { $0.entry === entry }
+  }
+
   /// A dropped connection is tried again, at once and then ever more slowly, while the player keeps waiting: cutting it
-  /// off instead makes AVPlayer stop asking for 30 s. Only a refusal, or too long without an answer, ends the wait.
-  private func failed(_ entry: Entry, refused: Bool) {
+  /// off instead makes AVPlayer stop asking for 30 s. An expired link waits for a fresh one, and so does one that keeps
+  /// dropping: the phone may have changed networks. Only a fresh link refused too, or too long without an answer, ends
+  /// the wait.
+  private func failed(_ entry: Entry, _ transfer: Transfer) {
     let since = entry.failingSince ?? Date()
-    if !refused, since.timeIntervalSinceNow > -Self.giveUpAfter {
+    let isFresh = entry.renewedAt.timeIntervalSinceNow > -Self.giveUpAfter
+    let hopeless = transfer.rejected || transfer.refused && (isFresh || !isWanted(entry))
+    let patience = transfer.refused ? Self.giveUpRefusedAfter : Self.giveUpAfter
+    if !hopeless, since.timeIntervalSinceNow > -patience {
       entry.failingSince = since
       entry.failures += 1
-      let delay = entry.failures == 1 ? 0 : min(2, 0.125 * pow(2, Double(entry.failures - 1)))
+      if transfer.refused || entry.failures >= 3, isWanted(entry) { renew(entry) }
+      let delay = transfer.refused ? 2
+        : entry.failures == 1 ? 0 : min(2, 0.125 * pow(2, Double(entry.failures - 1)))
       entry.retryAt = Date().addingTimeInterval(delay)
       queue.asyncAfter(deadline: .now() + delay + 0.01) { self.pump() }
       return
     }
-    entry.failures = 0
-    entry.failingSince = nil
+    forgetFailures(entry)
     stopPrefetch(entry)
     if spot?.entry === entry { spot = nil }
     let waiting = readers.values.compactMap { reader -> ((Bool) -> Void)? in
@@ -517,7 +761,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       let range = http.value(forHTTPHeaderField: "Content-Range") ?? ""
       if let total = range.split(separator: "/").last.flatMap({ Int($0) }).flatMap(Self.saneSize) {
         // A different size means the file was replaced: what was cached is from the old one.
-        if let size = entry.size, size != total { entry.have.removeAll() }
+        if let size = entry.size, size != total { replaced(entry) }
         entry.size = total
       }
       guard let size = entry.size,
@@ -529,7 +773,8 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       transfer.begin = 0
       if let size = Self.saneSize(Int(http.expectedContentLength)) { entry.size = size }
     default:
-      transfer.rejected = !Self.mayPass(http.statusCode)
+      transfer.refused = [401, 403, 404, 410].contains(http.statusCode)
+      transfer.rejected = !transfer.refused && !Self.mayPass(http.statusCode)
       return completionHandler(.cancel)
     }
     if let type = http.value(forHTTPHeaderField: "Content-Type") { entry.contentType = type }
@@ -560,6 +805,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       let chunkStart = index * Self.chunkSize
       if chunkStart >= transfer.begin, min(chunkStart + Self.chunkSize, size) <= transfer.offset,
          entry.have.insert(index).inserted {
+        saveSoon(entry)
         entry.failures = 0
         if entry.failingSince != nil, let url = URL(string: Self.address(entry, port: port)) { onRecovery?(url) }
         entry.failingSince = nil
@@ -609,9 +855,11 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
       }
       created.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
       created.stateUpdateHandler = { [weak self, weak created] state in
-        guard case .failed = state else { return }
+        guard case .failed(let error) = state else { return }
         created?.cancel()
-        if self?.listener === created { self?.listener = nil }
+        guard let self, self.listener === created else { return }
+        self.listener = nil
+        if case .posix(.EADDRINUSE) = error { self.port = 0 }
       }
       created.start(queue: queue)
       listener = created
@@ -645,8 +893,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     let lines = header.components(separatedBy: "\r\n")
     let parts = lines.first?.split(separator: " ") ?? []
     guard parts.count >= 2, parts[0] == "GET" || parts[0] == "HEAD",
-          parts[1].hasPrefix("/m/"),
-          let id = parts[1].dropFirst(3).split(separator: ".").first.map(String.init),
+          let id = Self.id(inPath: String(parts[1])),
           let entry = entries[id] else {
       reply(connection, status: "404 Not Found", headers: [:])
       return
@@ -654,6 +901,7 @@ final class T3MediaProxy: NSObject, URLSessionDataDelegate {
     let rangeLine = lines.dropFirst().first { $0.lowercased().hasPrefix("range:") }
     let range = rangeLine.flatMap(Self.parseRange)
     entry.lastUsed = Date()
+    if !entry.local { saveSoon(entry) }
     lastSerial += 1
     let reader = Reader(entry: entry, serial: lastSerial, chunk: (range?.start ?? 0) / Self.chunkSize,
                         last: range?.end.map { $0 / Self.chunkSize })

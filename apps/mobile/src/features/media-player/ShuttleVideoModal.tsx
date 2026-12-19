@@ -4,7 +4,7 @@ import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { isAudioPreview, mediaPlayerKey } from "../../lib/mediaPlayerSource";
 import { mediaVideoPreviewUri, type VideoPreviewSource } from "../../lib/videoPreviewSource";
 import { refreshAssetUrl } from "../../state/assets";
-import { shuttleCacheKey, ShuttleFullscreen } from "./ShuttlePlayer";
+import { ShuttleFullscreen } from "./ShuttlePlayer";
 
 /**
  * A video tile, or a link to a video or audio file, opened full screen in the T3 Shuttle Player (it replaces AVKit's
@@ -63,7 +63,6 @@ export function ShuttleVideoModal(props: {
       uri={uri}
       kind={isAudioPreview(source) ? "audio" : "video"}
       cacheKey={mediaPlayerKey(source)}
-      streamKey={uri === null ? undefined : shuttleCacheKey(uri)}
       failed={failed}
       title={media?.name ?? (source.type === "local" ? source.attachment.name : "")}
       environmentId={media !== null && "environmentId" in media ? media.environmentId : null}

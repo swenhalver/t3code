@@ -39,7 +39,6 @@ function ShuttleMediaVideo(props: {
   readonly onPlaybackActivityChange?: (active: boolean) => void;
   readonly actionsSource?: MediaActionsSource;
   readonly cacheKey: string;
-  readonly streamKey: string;
 }) {
   const gt = useGT();
   const [uri, setUri] = useState<string | null>(props.resolvePlaybackUri ? null : props.uri);
@@ -89,7 +88,6 @@ function ShuttleMediaVideo(props: {
         onPlayingChange={props.onPlaybackActivityChange}
         actionsSource={props.actionsSource}
         cacheKey={props.cacheKey}
-        streamKey={props.streamKey}
         style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
       />
     </InlineVideoPresence>
@@ -434,9 +432,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the native media cache to load the start of an on-screen video and stops when it leaves
   useEffect(() => {
     if (prefetchUri === null) return;
-    prefetchMedia(props.thumbnailKey, prefetchUri);
-    return () => cancelMediaPrefetch(props.thumbnailKey);
-  }, [props.thumbnailKey, prefetchUri]);
+    prefetchMedia(prefetchUri);
+    return () => cancelMediaPrefetch(prefetchUri);
+  }, [prefetchUri]);
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
   const shuttleUri =
@@ -456,7 +454,6 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       onPlaybackActivityChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
       cacheKey={playerKey}
-      streamKey={props.thumbnailKey}
     />
   ) : (
     <View

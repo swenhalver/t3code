@@ -21,7 +21,7 @@ final class T3ShuttleEngine: NSObject {
 
   struct Item {
     let key: String
-    let url: URL
+    var url: URL
     var title: String
     let kind: String
   }
@@ -30,6 +30,8 @@ final class T3ShuttleEngine: NSObject {
   private static let seekGrace: TimeInterval = 0.25
   /// A seek that waited this long for its bytes starts over with a new player item.
   private static let staleSeek: TimeInterval = 8
+  /// A player item that breaks is replaced by itself, but not again this soon: then the file is what is broken.
+  private static let mendEvery: TimeInterval = 10
 
   let player = AVPlayer()
   private(set) var item: Item?
@@ -46,11 +48,14 @@ final class T3ShuttleEngine: NSObject {
   private var seekTarget: Double?
   private var seekStarted = Date()
   private var pendingStart: (t: Double, play: Bool)?
+  /// Where the film last was; a broken player item no longer knows.
+  private var lastTime = 0.0
+  private var mendedAt = Date.distantPast
   private var resumeAfterInterruption = false
   private var generation = 0
   private var playerObservation: NSKeyValueObservation?
   private var itemObservations: [NSKeyValueObservation] = []
-  private var endObserver: NSObjectProtocol?
+  private var endObservers: [NSObjectProtocol] = []
   private var timeObserver: Any?
   private var commandTargets: [(MPRemoteCommand, Any)] = []
   private let surfaces = NSHashTable<T3ShuttleVideoView>.weakObjects()
@@ -74,6 +79,9 @@ final class T3ShuttleEngine: NSObject {
     }
     T3MediaProxy.shared.onRecovery = { url in
       DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.recovered(url) } }
+    }
+    T3MediaProxy.shared.onReplaced = { url in
+      DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.replaced(url) } }
     }
     timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { _ in
       MainActor.assumeIsolated { T3ShuttleEngine.shared.tick() }
@@ -99,6 +107,7 @@ final class T3ShuttleEngine: NSObject {
     dark = false
     apply(info)
     pendingStart = (max(0, info["t"] as? Double ?? 0), info["play"] as? Bool == true)
+    lastTime = pendingStart?.t ?? 0
     open(url)
     #if !targetEnvironment(simulator)
     player.isMuted = false
@@ -107,6 +116,64 @@ final class T3ShuttleEngine: NSObject {
     for surface in surfaces.allObjects { surface.engineChanged() }
     changed()
   }
+
+  /// Starts over with a new player item where the film was: the old one cannot play on.
+  private func reopen(play: Bool) {
+    guard let item else { return }
+    let url = T3MediaProxy.shared.current(item.url)
+    self.item?.url = url
+    failed = false
+    unreachable = false
+    ended = false
+    let t = seekTarget ?? lastTime
+    seekTarget = t
+    seekStarted = Date()
+    pendingStart = (t, play)
+    open(url)
+    changed()
+  }
+
+  /// The file was written again, under a link of its own: `key` carries on with that one.
+  func replace(key: String, url: String) {
+    guard item?.key == key, let url = URL(string: url) else { return }
+    let playing = player.timeControlStatus != .paused || pendingStart?.play == true
+    item?.url = url
+    reopen(play: playing)
+  }
+
+  private func replaced(_ url: URL) {
+    guard isCurrent(url) else { return }
+    reopen(play: player.timeControlStatus != .paused || pendingStart?.play == true)
+  }
+
+  /// The player item broke, as when iOS closed its connections while the app was away.
+  private func broke(_ generation: Int, playing: Bool) {
+    guard generation == self.generation else { return }
+    guard !unreachable, mendedAt.timeIntervalSinceNow < -Self.mendEvery else {
+      failed = true
+      pendingStart = nil
+      player.pause()
+      return changed()
+    }
+    mendedAt = Date()
+    wakeAndReopen(play: playing)
+  }
+
+  private func wakeAndReopen(play: Bool) {
+    let generation = generation
+    T3MediaProxy.shared.wake {
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          let engine = T3ShuttleEngine.shared
+          guard engine.generation == generation, engine.item != nil else { return }
+          engine.reopen(play: play)
+        }
+      }
+    }
+  }
+
+  /// By path: the port can have changed since.
+  private func isCurrent(_ url: URL) -> Bool { item?.url.path == url.path }
 
   /// Puts a new player item in the player; `pendingStart` says where it starts and whether it plays.
   private func open(_ url: URL) {
@@ -123,12 +190,21 @@ final class T3ShuttleEngine: NSObject {
         DispatchQueue.main.async { MainActor.assumeIsolated { T3ShuttleEngine.shared.changed() } }
       },
     ]
-    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-    endObserver = NotificationCenter.default.addObserver(
-      forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main
-    ) { _ in
-      MainActor.assumeIsolated { T3ShuttleEngine.shared.reachedEnd(generation) }
-    }
+    stopObservingEnd()
+    let center = NotificationCenter.default
+    endObservers = [
+      center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { _ in
+        MainActor.assumeIsolated { T3ShuttleEngine.shared.reachedEnd(generation) }
+      },
+      center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: playerItem, queue: .main) { _ in
+        MainActor.assumeIsolated { T3ShuttleEngine.shared.broke(generation, playing: true) }
+      },
+    ]
+  }
+
+  private func stopObservingEnd() {
+    endObservers.forEach(NotificationCenter.default.removeObserver)
+    endObservers = []
   }
 
   /// The deck's and the now-playing bar's commands for `key` (ignored for any other item).
@@ -212,7 +288,7 @@ final class T3ShuttleEngine: NSObject {
     let size = playerItem?.presentationSize ?? .zero
     return [
       "key": item.key,
-      "t": seekTarget ?? seconds(of: player.currentTime()),
+      "t": seekTarget ?? (failed ? lastTime : seconds(of: player.currentTime())),
       "d": duration,
       "playing": player.timeControlStatus != .paused,
       "buffering": starved,
@@ -265,6 +341,12 @@ final class T3ShuttleEngine: NSObject {
       try? session.setCategory(.playback, mode: .default, options: [])
     }
     try? session.setActive(true)
+    unreachable = false
+    if failed || playerItem.status == .failed {
+      failed = false
+      return wakeAndReopen(play: true)
+    }
+    T3MediaProxy.shared.wake()
     if pendingStart != nil {
       pendingStart?.play = true
       return
@@ -331,16 +413,14 @@ final class T3ShuttleEngine: NSObject {
       }
       changed()
     case .failed:
-      failed = true
-      pendingStart = nil
-      changed()
+      broke(generation, playing: pendingStart?.play ?? (player.timeControlStatus != .paused))
     default:
       break
     }
   }
 
   private func lost(_ url: URL) {
-    guard item?.url == url else { return }
+    guard isCurrent(url) else { return }
     unreachable = true
     changed()
   }
@@ -348,11 +428,10 @@ final class T3ShuttleEngine: NSObject {
   /// AVPlayer can come out of a seek that waited long for its bytes with the sound going and the picture still for good,
   /// or only after 30 s. A new player item has neither problem.
   private func recovered(_ url: URL) {
-    guard item?.url == url, pendingStart == nil, let seekTarget,
+    guard isCurrent(url), pendingStart == nil, let seekTarget,
           seekStarted.timeIntervalSinceNow < -Self.staleSeek else { return }
-    pendingStart = (seekTarget, player.timeControlStatus != .paused)
-    open(url)
-    changed()
+    lastTime = seekTarget
+    reopen(play: player.timeControlStatus != .paused)
   }
 
   private func reachedEnd(_ generation: Int) {
@@ -392,8 +471,7 @@ final class T3ShuttleEngine: NSObject {
   private func close() {
     generation += 1
     itemObservations = []
-    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-    endObserver = nil
+    stopObservingEnd()
     player.pause()
     player.replaceCurrentItem(with: nil)
     item = nil
@@ -419,6 +497,9 @@ final class T3ShuttleEngine: NSObject {
       pendingStart = nil
       player.pause()
     }
+    if !failed, pendingStart == nil, player.currentItem?.status == .readyToPlay {
+      lastTime = seekTarget ?? seconds(of: player.currentTime())
+    }
     guard let body = snapshot() else { return }
     emit?(body)
     updateNowPlaying()
@@ -433,6 +514,8 @@ final class T3ShuttleEngine: NSObject {
 
   @objc private func willEnterForeground() {
     inBackground = false
+    // What could not be loaded then may load now; Play should not need Retry first.
+    if failed { wakeAndReopen(play: false) }
     for surface in surfaces.allObjects { surface.engineChanged() }
   }
 

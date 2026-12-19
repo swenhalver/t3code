@@ -314,6 +314,7 @@ function FileContent(props: {
         uri={props.previewUri}
         title={basename(props.relativePath)}
         playerKey={props.playerKey}
+        resolveUri={props.resolveVideoUri}
         onRetry={props.onRetryPreview}
       />
     );

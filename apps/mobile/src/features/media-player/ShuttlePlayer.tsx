@@ -30,7 +30,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { mediaPlaybackUrl } from "../../lib/mediaProxy";
+import { mediaPlaybackUrl, rememberMediaRenewal, renewMediaUrl } from "../../lib/mediaProxy";
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
 import {
   canRotateFullscreenVideo,
@@ -95,12 +95,7 @@ export interface ShuttlePlayerProps {
   readonly actionsSource?: MediaActionsSource;
   /** Identifies the file across re-signed URLs: the native player's key (defaults to the URL sans query). */
   readonly cacheKey?: string;
-  /**
-   * What the media cache files it under (default: the player's key). A viewer opened on a file that may have been
-   * written again since passes its own, so it never plays the old file's bytes.
-   */
-  readonly streamKey?: string;
-  /** A fresh URL for Retry (a signed URL may have expired). */
+  /** A fresh URL once the signed one expired. It may be asked for after this player left the screen. */
   readonly resolveUri?: () => Promise<string | null>;
   readonly onPlaybackStart?: () => void;
   readonly onPlayingChange?: (playing: boolean) => void;
@@ -146,11 +141,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     setUri(props.uri);
   }
   // Through the cache the URL stays the same per file; asking again only updates the cache's upstream.
-  const streamKey = props.streamKey ?? key;
-  const playbackUrl = useMemo(
-    () => mediaPlaybackUrl(streamKey, uri.replace(/#.*$/, "")),
-    [streamKey, uri],
-  );
+  const playbackUrl = useMemo(() => mediaPlaybackUrl(uri), [uri]);
   const identity = useMemo(() => shuttleMediaIdentity(props.uri), [props.uri]);
   // Another file has the player: this one still shows where it was left, as if only paused.
   const left = useShuttleLeftAt(key, identity);
@@ -176,11 +167,14 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       messageId,
       scope,
     });
-  const load = (play: boolean, at?: number) => {
+  const load = (play: boolean, at?: number, from = uri) => {
     if (play) props.onPlaybackStart?.();
     name();
+    if (props.resolveUri) {
+      rememberMediaRenewal(from, { playerKey: key, resolve: props.resolveUri });
+    }
     shuttleLoad(key, {
-      url: playbackUrl,
+      url: mediaPlaybackUrl(from),
       title: props.title,
       kind: props.kind,
       t: at ?? savedShuttlePosition(identity, meta.d || undefined) ?? fragmentStart(props.uri),
@@ -201,10 +195,12 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   };
   const retry = async () => {
     setRetrying(true);
-    const next = props.resolveUri ? await props.resolveUri().catch(() => null) : uri;
-    if (next !== null && next !== uri) setUri(next);
-    if (next !== null) mediaPlaybackUrl(streamKey, next.replace(/#.*$/, ""));
-    load(true);
+    const at = live?.t;
+    const next =
+      (props.resolveUri ? await props.resolveUri().catch(() => null) : await renewMediaUrl(uri)) ??
+      uri;
+    if (next !== uri) setUri(next);
+    load(true, at, next);
     setRetrying(false);
   };
 
@@ -492,7 +488,6 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       environmentId={props.environmentId ?? null}
       actionsSource={props.actionsSource}
       cacheKey={key}
-      streamKey={props.streamKey}
       resolveUri={props.resolveUri}
       autoPlay={false}
       onExit={() => setFullscreenOpen(false)}
@@ -642,7 +637,6 @@ export function ShuttleFullscreen(props: {
   readonly environmentId: string | null;
   readonly actionsSource?: MediaActionsSource;
   readonly cacheKey: string;
-  readonly streamKey?: string;
   readonly resolveUri?: () => Promise<string | null>;
   /** Starts playing unless its file already plays (default true: a link or tile opened full screen). */
   readonly autoPlay?: boolean;
@@ -758,7 +752,6 @@ export function ShuttleFullscreen(props: {
                     overlay={landscape ? { insets, header: header(insets) } : undefined}
                     autoPlay={props.autoPlay !== false}
                     cacheKey={props.cacheKey}
-                    streamKey={props.streamKey}
                     paused={media.sharing}
                     resolveUri={props.resolveUri}
                     onExitFullscreen={minimize}

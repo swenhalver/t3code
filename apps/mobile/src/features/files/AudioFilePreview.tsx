@@ -7,7 +7,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
-import { shuttleCacheKey, ShuttlePlayer } from "../media-player/ShuttlePlayer";
+import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
 import { isShuttlePlayableUri } from "../../lib/mediaProxy";
 
 function timestamp(seconds: number) {
@@ -20,6 +20,8 @@ type AudioFilePreviewProps = {
   title?: string;
   /** The Shuttle player's key for the file (see audioPlayerKey). */
   playerKey?: string;
+  /** Mints a fresh URL once the signed one expired; without it, Retry opens the file again. */
+  resolveUri?: () => Promise<string | null>;
   onRetry: () => void;
 };
 
@@ -36,11 +38,13 @@ export function AudioFilePreview(props: AudioFilePreviewProps) {
           title={props.title ?? gt`Audio`}
           layout="intrinsic"
           cacheKey={props.playerKey}
-          streamKey={shuttleCacheKey(props.uri)}
-          resolveUri={async () => {
-            props.onRetry();
-            return null;
-          }}
+          resolveUri={
+            props.resolveUri ??
+            (async () => {
+              props.onRetry();
+              return null;
+            })
+          }
         />
       </View>
     </View>

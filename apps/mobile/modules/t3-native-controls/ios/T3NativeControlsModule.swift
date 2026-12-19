@@ -17,11 +17,12 @@ public final class T3NativeControlsModule: Module {
   private var finishedFilePreview: String?
 
   public func definition() -> ModuleDefinition {
-    Events("videoPlaybackChange", "shuttleEngine")
+    Events("videoPlaybackChange", "shuttleEngine", "mediaProxyRenew")
     OnCreate {
       DispatchQueue.main.async { [weak self] in
         MainActor.assumeIsolated {
           T3ShuttleEngine.shared.emit = { body in self?.sendEvent("shuttleEngine", body) }
+          T3MediaProxy.shared.onRenew = { key in self?.sendEvent("mediaProxyRenew", ["key": key]) }
         }
       }
     }
@@ -84,6 +85,10 @@ public final class T3NativeControlsModule: Module {
 
     AsyncFunction("shuttleCommand") { (key: String, name: String, value: Double) in
       MainActor.assumeIsolated { T3ShuttleEngine.shared.command(key: key, name: name, value: value) }
+    }.runOnQueue(.main)
+
+    AsyncFunction("shuttleReplace") { (key: String, url: String) in
+      MainActor.assumeIsolated { T3ShuttleEngine.shared.replace(key: key, url: url) }
     }.runOnQueue(.main)
 
     AsyncFunction("shuttleSetSkip") { (seconds: Double) in
@@ -293,6 +298,11 @@ public final class T3NativeControlsModule: Module {
   @JS
   func mediaProxyUrl(key: String, url: String) -> String? {
     T3MediaProxy.shared.url(key: key, upstream: url)
+  }
+
+  @JS
+  func mediaProxyRenewed(key: String, url: String) {
+    T3MediaProxy.shared.renewed(key: key, upstream: url)
   }
 
   @JS

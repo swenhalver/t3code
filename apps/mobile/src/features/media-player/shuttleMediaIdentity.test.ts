@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { shuttleMediaIdentity } from "./shuttleMediaIdentity";
+import { mediaStreamKey, shuttleMediaIdentity } from "./shuttleMediaIdentity";
 
 const claims = (value: Record<string, unknown>) =>
   btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -29,5 +29,22 @@ describe("shuttleMediaIdentity", () => {
       "url:https://example.com/clip.mp4",
     );
     expect(shuttleMediaIdentity("not a url")).toBeNull();
+  });
+});
+
+describe("mediaStreamKey", () => {
+  const file = (inode: string, expiresAt: number) =>
+    `/api/assets/${claims({ version: 1, kind: "media-file-exact", filePath: "/shoot/a.mp4", device: "1", inode, expiresAt })}.sig${expiresAt}/a.mp4`;
+
+  it("keeps a file's cache across signatures and routes, but not once the file was replaced", () => {
+    const key = mediaStreamKey(`http://192.168.1.2:3773${file("2", 1)}#t=12`);
+    expect(mediaStreamKey(`https://relay.example${file("2", 2)}`)).toBe(key);
+    expect(mediaStreamKey(`https://relay.example${file("3", 2)}`)).not.toBe(key);
+  });
+
+  it("never shares a cache between files it cannot tell apart", () => {
+    expect(mediaStreamKey("https://example.com/clip?id=1")).not.toBe(
+      mediaStreamKey("https://example.com/clip?id=2"),
+    );
   });
 });
