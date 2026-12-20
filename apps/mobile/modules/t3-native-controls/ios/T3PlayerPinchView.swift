@@ -1,12 +1,12 @@
 import ExpoModulesCore
 import UIKit
 
-/// Around the iPad's floating player: its content follows a pinch, then springs back. One pinched far enough also tells
-/// React, which turns the player into the pill, or the pill into the player, as it does.
+/// Around the iPad's floating player: its content follows a pinch, then springs back. One that ends far enough in or out
+/// also tells React which, as the fingers lift, so that nothing of it is left for the view that opens.
 final class T3PlayerPinchView: ExpoView {
   let onPinched = EventDispatcher()
-  /// The pill opens by spreading two fingers; the player closes by bringing them together.
-  var spreads = false
+  /// The player closes by bringing two fingers together and opens by spreading them; the pill only opens.
+  var closes = true
   var active = true { didSet { pinch.isEnabled = active } }
 
   private lazy var pinch = T3PlayerPinch(player: self, target: self, action: #selector(pinchChanged))
@@ -33,12 +33,16 @@ final class T3PlayerPinchView: ExpoView {
   @objc private func pinchChanged() {
     switch pinch.state {
     case .began, .changed:
-      let scale = spreads ? 1 + min(max(pinch.scale - 1, 0), 1) * 0.15 : min(max(pinch.scale, 0.3), 1)
+      let scale = closes ? min(max(pinch.scale, 0.3), 2) : 1 + min(max(pinch.scale - 1, 0), 1) * 0.15
       let x = (pinch.middle.x - bounds.midX) * (1 - scale)
       let y = (pinch.middle.y - bounds.midY) * (1 - scale)
       transform = CGAffineTransform(translationX: x, y: y).scaledBy(x: scale, y: scale)
     case .ended:
-      if spreads ? pinch.scale >= 1.25 : pinch.scale <= 0.8 { onPinched() }
+      if pinch.scale >= 1.25 {
+        onPinched(["spread": true])
+      } else if closes, pinch.scale <= 0.8 {
+        onPinched(["spread": false])
+      }
       settle()
     case .cancelled:
       settle()

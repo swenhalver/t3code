@@ -4,9 +4,9 @@ import { View, type ViewProps } from "react-native";
 
 export interface PlayerPinchProps extends ViewProps {
   readonly active: boolean;
-  /** Whether spreading two fingers counts, for the pill, instead of bringing them together. */
-  readonly spreads: boolean;
-  readonly onPinched: () => void;
+  /** Whether bringing two fingers together counts besides spreading them: the pill has nothing to close into. */
+  readonly closes: boolean;
+  readonly onPinched: (event: { readonly nativeEvent: { readonly spread: boolean } }) => void;
 }
 
 const native = requireOptionalNativeModule<{

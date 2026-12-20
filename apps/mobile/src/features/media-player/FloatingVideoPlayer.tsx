@@ -79,8 +79,9 @@ const PILL_BOX = { ...FLOATING_PILL_SIZE, picture: FLOATING_PILL_SIZE.height };
 
 /**
  * The current video floating over the app on iPad, as in YouTube: dragged between the window's corners, with the Shuttle
- * deck on a tap and a pinch to the now-playing pill, which also docks to a thread's composer. Mounted once above every
- * screen, so moving about the app neither restarts nor moves it. Audio, iPhone and narrow windows keep the plain bar.
+ * deck on a tap, a spread of two fingers to full screen and a pinch to the now-playing pill, which also docks to a
+ * thread's composer. Mounted once above every screen, so moving about the app neither restarts nor moves it. Audio,
+ * iPhone and narrow windows keep the plain bar.
  */
 export function FloatingVideoPlayer() {
   const item = useNowPlaying();
@@ -245,8 +246,12 @@ function FloatingPicture(props: {
       >
         <PlayerPinch
           active={shown}
-          spreads={minimized}
-          onPinched={() => setMinimized(!minimized)}
+          closes={!minimized}
+          onPinched={({ nativeEvent }) => {
+            // One spread is one step: from the pill to the player, or from the player to full screen.
+            if (minimized || !nativeEvent.spread) setMinimized(!minimized);
+            else props.onOpen();
+          }}
           style={{ flex: 1 }}
         >
           {minimized && shown ? (

@@ -76,7 +76,7 @@ public final class T3NativeControlsModule: Module {
       ViewName("PlayerPinch")
       Events("onPinched")
       Prop("active") { (view: T3PlayerPinchView, value: Bool) in view.active = value }
-      Prop("spreads") { (view: T3PlayerPinchView, value: Bool) in view.spreads = value }
+      Prop("closes") { (view: T3PlayerPinchView, value: Bool) in view.closes = value }
     }
 
     // The Shuttle player's one native player (see T3ShuttleEngine).
