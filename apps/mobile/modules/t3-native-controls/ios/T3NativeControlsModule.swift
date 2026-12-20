@@ -69,6 +69,7 @@ public final class T3NativeControlsModule: Module {
 
     View(T3BackGestureBlockerView.self) {
       ViewName("BackGestureBlocker")
+      Prop("active", true) { (view: T3BackGestureBlockerView, value: Bool) in view.active = value }
     }
 
     View(T3PlayerPinchView.self) {

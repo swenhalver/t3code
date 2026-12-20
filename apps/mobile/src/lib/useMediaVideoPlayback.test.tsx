@@ -63,6 +63,10 @@ vi.mock("expo", async () => {
     },
   };
 });
+vi.mock("react-native-gesture-handler", () => ({}));
+vi.mock("../features/media-player/ShuttleZoom", () => ({
+  ShuttleZoom: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("expo-video", async () => {
   const { useState } = await import("react");

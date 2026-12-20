@@ -254,6 +254,10 @@ vi.mock("@legendapp/list/react-native", () => ({
   useViewabilityAmount: (callback: (token: { sizeVisible: number }) => void) =>
     useEffect(() => callback({ sizeVisible: 1 }), [callback]),
 }));
+vi.mock("react-native-gesture-handler", () => ({}));
+vi.mock("../features/media-player/ShuttleZoom", () => ({
+  ShuttleZoom: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("react-native-reanimated", () => {
   const transition = { delay: () => transition, duration: () => transition };
   return {

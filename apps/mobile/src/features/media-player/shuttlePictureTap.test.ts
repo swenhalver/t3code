@@ -2,14 +2,20 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { pictureTap, type PictureTap } from "./shuttlePictureTap";
 
-type Player = "inline unstarted" | "started";
+type Player = "inline unstarted" | "started" | "zoomed";
 
 /** Plays taps in order on a player with its controls showing. */
 function play(player: Player, taps: ReadonlyArray<{ at: number; x: number }>) {
-  const state = { started: player === "started", controls: true, skipped: 0 };
+  const state = { started: player !== "inline unstarted", controls: true, skipped: 0 };
   let last: PictureTap | null = null;
   for (const { at, x } of taps) {
-    const tap = pictureTap({ startable: !state.started, fraction: x, now: at, last });
+    const tap = pictureTap({
+      startable: !state.started,
+      zoomed: player === "zoomed",
+      fraction: x,
+      now: at,
+      last,
+    });
     last = tap.last;
     if (tap.action === "start") state.started = true;
     if (tap.action === "controls") state.controls = !state.controls;
@@ -63,6 +69,20 @@ describe("taps on the picture", () => {
         ).toEqual({ started: true, controls: true, skipped });
       }
     }
+  });
+
+  it("only jumps while zoomed in: one tap does nothing, not even start the video", () => {
+    const untouched = { started: true, controls: true, skipped: 0 };
+    expect(play("zoomed", [{ at: 0, x: 0.1 }])).toEqual(untouched);
+    expect(
+      play("zoomed", [
+        { at: 0, x: 0.9 },
+        { at: 300, x: 0.9 },
+      ]),
+    ).toEqual({ ...untouched, skipped: 1 });
+    expect(
+      pictureTap({ startable: true, zoomed: true, fraction: 0.5, now: 0, last: null }).action,
+    ).toBeNull();
   });
 
   it("does not jump for a slow second tap, the middle, or opposite sides", () => {

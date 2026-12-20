@@ -20,6 +20,7 @@ import {
   type ViewProps,
   type ViewStyle,
 } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   type EdgeInsets,
   SafeAreaProvider,
@@ -72,6 +73,7 @@ import { savedShuttlePosition } from "./shuttlePositions";
 import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
 import { ShuttleThreadScopeContext, ThreadMediaMessageContext } from "./shuttleThreadScope";
 import { ShuttleVideo } from "./ShuttleVideoView";
+import { ShuttleZoom } from "./ShuttleZoom";
 import { useIdleControls } from "./useIdleControls";
 
 export interface ShuttlePlayerProps {
@@ -271,8 +273,15 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   });
   const { wake } = controls;
   const startable = !fullscreen && live === null;
-  // Audio has no picture to tap them back on.
-  const controlsUp = controls.shown || !video || startable;
+  // Nothing lies over a picture someone zoomed in on. Audio has no picture to tap them back on.
+  const [zoomed, setZoomed] = useState(false);
+  const controlsUp = !zoomed && (controls.shown || !video || startable);
+  const onZoomed = (next: boolean) => {
+    if (next === zoomed) return;
+    setZoomed(next);
+    if (!next) wake();
+    else if (fullscreen) setPanel(null);
+  };
   // A use keeps them up for another while. The deck inline doesn't bring them back over a picture cleared for a look.
   const used = () => {
     if (controlsUp) wake();
@@ -306,14 +315,15 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     noticeTimer.current = setTimeout(() => setNotice(null), 1200);
   };
 
-  // Taps on the picture follow pictureTap. In full screen a swipe down leaves it.
+  // Taps on the picture follow pictureTap. In full screen a swipe down leaves it, unless the picture is zoomed.
   const [drag] = useState(() => new Animated.Value(0));
   const lastTap = useRef<PictureTap | null>(null);
   const [area, setArea] = useState<{ width: number; height: number } | null>(null);
-  const gesture = useRef({ controlsUp: true, fromButton: false, swiping: false });
+  const gesture = useRef({ controlsUp: true, notTap: false, swiping: false });
   const onTap = useEffectEvent((x: number) => {
     const tap = pictureTap({
       startable,
+      zoomed,
       fraction: area !== null && area.width > 0 ? x / area.width : 0.5,
       now: Date.now(),
       last: lastTap.current,
@@ -338,21 +348,25 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     if (dy > 90) props.onExitFullscreen?.();
     else Animated.timing(drag, { toValue: 0, duration: 180, useNativeDriver: true }).start();
   });
-  const onTouch = useEffectEvent((fromButton: boolean) => {
-    gesture.current = { controlsUp, fromButton, swiping: false };
+  const onTouch = useEffectEvent((notTap: boolean) => {
+    gesture.current = { controlsUp, notTap, swiping: false };
+  });
+  const onFingers = useEffectEvent((count: number) => {
+    if (count > 1) gesture.current.notTap = true;
   });
   const onMove = useEffectEvent((dx: number, dy: number) => {
-    if (!fullscreen) return;
+    if (!fullscreen || zoomed) return;
     if (!gesture.current.swiping && dy > 12 && dy > Math.abs(dx)) gesture.current.swiping = true;
     if (gesture.current.swiping) onSwipe(dy, false);
   });
   const onRelease = useEffectEvent((touch: NativeTouchEvent, dx: number, dy: number) => {
-    if (gesture.current.swiping) onSwipe(dy, true);
+    if (gesture.current.swiping) onSwipe(gesture.current.notTap ? 0 : dy, true);
     // locationX counts from whichever view was touched; in full screen that can be part of the floating controls.
-    else if (!gesture.current.fromButton && Math.abs(dx) < 10 && Math.abs(dy) < 10)
+    else if (!gesture.current.notTap && Math.abs(dx) < 10 && Math.abs(dy) < 10)
       onTap(fullscreen ? touch.pageX : touch.locationX);
   });
   const onCancel = useEffectEvent(() => {
+    lastTap.current = null;
     if (gesture.current.swiping) onSwipe(0, true);
   });
   const [picture] = useState(() =>
@@ -361,6 +375,8 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       onMoveShouldSetPanResponder: (_, g) => g.dy > 12 && g.dy > Math.abs(g.dx),
       // A finger that had moved before it came here slid off a button, which is no tap on the picture.
       onPanResponderGrant: (_, g) => onTouch(g.moveX !== 0 || g.moveY !== 0),
+      // Nor are two fingers, whether or not they go on to zoom (see ShuttleZoom, which then ends this touch).
+      onPanResponderStart: (_, g) => onFingers(g.numberActiveTouches),
       onPanResponderMove: (_, g) => onMove(g.dx, g.dy),
       onPanResponderRelease: (event, g) => onRelease(event.nativeEvent, g.dx, g.dy),
       onPanResponderTerminate: () => onCancel(),
@@ -432,7 +448,10 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const overlayControls =
     overlay !== null ? (
       <>
-        <View className="absolute top-0 right-0 left-0">{overlay.header}</View>
+        {/* Hidden, it leaves the touches there to the picture. */}
+        <View pointerEvents="box-none" className="absolute top-0 right-0 left-0">
+          {overlay.header}
+        </View>
         {controlsUp ? (
           <View
             className="absolute right-0 bottom-0 left-0 pt-2"
@@ -470,32 +489,34 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       <ShuttleSpinner size={rowFit?.play} />
     ) : null;
 
-  const pictureArea = video ? (
-    <View
-      className="flex-1 overflow-hidden bg-black"
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setArea({ width, height });
-      }}
+  // Two fingers zoom the picture alone: what lies over it keeps its size and place.
+  const zoomable = (frame?: ViewStyle) => (
+    <ShuttleZoom
+      picture={surface}
+      aspect={aspect}
+      frame={frame}
+      resetKey={`${key} ${fullscreenOpen}`}
+      dragDistance={fullscreen ? 10 : 5}
+      zoomed={zoomed}
+      onZoomed={onZoomed}
+      onFrame={setArea}
     >
-      {surface}
-      {/* Full screen upright takes touches all over the screen instead, not only on the picture. */}
-      <View
-        className="absolute inset-0 items-center justify-center"
-        {...(upright === null ? picture.panHandlers : null)}
-      >
-        {middle}
-        {overlayControls}
-        {notice !== null ? (
-          <View
-            pointerEvents="none"
-            className="absolute self-center rounded-md px-2.5 py-1"
-            style={{ top: overlay !== null ? "20%" : "11%", backgroundColor: "rgba(16,18,22,0.8)" }}
-          >
-            <AppText className="font-t3-medium text-sm tabular-nums text-white">{notice}</AppText>
-          </View>
-        ) : null}
-      </View>
+      {middle}
+      {notice !== null ? (
+        <View
+          pointerEvents="none"
+          className="absolute self-center rounded-md px-2.5 py-1"
+          style={{ top: overlay !== null ? "20%" : "11%", backgroundColor: "rgba(16,18,22,0.8)" }}
+        >
+          <AppText className="font-t3-medium text-sm tabular-nums text-white">{notice}</AppText>
+        </View>
+      ) : null}
+    </ShuttleZoom>
+  );
+  const pictureArea = video ? (
+    <View className="flex-1 overflow-hidden bg-black" {...picture.panHandlers}>
+      {zoomable()}
+      {overlayControls}
     </View>
   ) : fullscreen ? (
     <View className="flex-1 items-center justify-center">
@@ -558,9 +579,8 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
             deckShown={controlsUp}
             touches={picture.panHandlers}
             unavailable={unavailable}
-          >
-            {pictureArea}
-          </UprightScreen>
+            picture={zoomable}
+          />
         ) : (
           <FillColumn
             aspect={video ? aspect : null}
@@ -644,8 +664,9 @@ function IntrinsicColumn(props: {
 }
 
 /**
- * A video full screen, upright: the picture centred with the deck right under it. It takes touches all over the screen,
- * so a tap beside the picture, or between the buttons of the deck and title bar, hides or shows the controls too.
+ * A video full screen, upright: the picture centred with the deck right under it. Zoomed, it spreads over the whole
+ * screen, with both hidden. It takes touches all over the screen, so a tap beside the picture, or between the buttons of the
+ * deck and title bar, hides or shows the controls too.
  */
 function UprightScreen(props: {
   readonly chrome: { readonly insets: EdgeInsets; readonly header: ReactNode };
@@ -654,14 +675,15 @@ function UprightScreen(props: {
   readonly deckShown: boolean;
   readonly touches: ViewProps;
   readonly unavailable: ReactNode;
-  readonly children: ReactNode;
+  /** Draws the picture at this place on the screen. */
+  readonly picture: (place: ViewStyle) => ReactNode;
 }) {
   const { insets, header } = props.chrome;
   const [screen, setScreen] = useState({ width: 0, height: 0 });
   // One title line's until measured.
   const [headerHeight, setHeaderHeight] = useState(insets.top + 56);
   const [deckHeight, setDeckHeight] = useState<number>(SHUTTLE_DEFAULT_DECK.video);
-  const picture = shuttleUprightPicture({
+  const place = shuttleUprightPicture({
     screen,
     top: headerHeight,
     bottom: Math.max(insets.bottom, 8),
@@ -678,15 +700,13 @@ function UprightScreen(props: {
       }}
       {...props.touches}
     >
-      <View className="absolute" style={picture}>
-        {props.children}
-      </View>
+      {props.picture({ position: "absolute", ...place })}
       <View
         className="absolute"
         style={{
-          left: picture.left,
-          width: picture.width,
-          top: picture.top + picture.height,
+          left: place.left,
+          width: place.width,
+          top: place.top + place.height,
           opacity: props.deckShown ? 1 : 0,
         }}
         pointerEvents={props.deckShown ? "auto" : "none"}
@@ -696,6 +716,7 @@ function UprightScreen(props: {
       </View>
       {props.unavailable}
       <View
+        pointerEvents="box-none"
         className="absolute top-0 right-0 left-0"
         onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}
       >
@@ -837,63 +858,68 @@ export function ShuttleFullscreen(props: {
       onRequestClose={minimize}
       statusBarTranslucent
     >
-      {/* A Modal is its own window: its insets follow its rotation only with a provider inside it. */}
-      <SafeAreaProvider>
-        <ModalInsets>
-          {(insets) => (
-            <View
-              className="flex-1 bg-black"
-              style={ownChrome || landscape ? null : { paddingBottom: Math.max(insets.bottom, 8) }}
-              onLayout={(event) => {
-                const { width, height } = event.nativeEvent.layout;
-                setSize({ width, height });
-              }}
-            >
-              {ownChrome ? null : header(insets)}
-              <View className={ownChrome || landscape ? "flex-1" : "flex-1 px-2"}>
-                {props.uri !== null ? (
-                  <ShuttlePlayer
-                    uri={props.uri}
-                    kind={props.kind}
-                    title={props.title}
-                    environmentId={props.environmentId}
-                    layout="fill"
-                    fullscreen
-                    chrome={
-                      ownChrome
-                        ? { sideways: landscape, insets, header: header(insets) }
-                        : undefined
-                    }
-                    autoPlay={props.autoPlay !== false}
-                    cacheKey={props.cacheKey}
-                    paused={media.sharing}
-                    resolveUri={props.resolveUri}
-                    onExitFullscreen={minimize}
-                    onControlsChange={showChrome}
-                  />
-                ) : (
-                  <View className="flex-1 items-center justify-center gap-3 px-6">
-                    {props.failed ? (
-                      <AppText className="text-center text-sm text-white/80">
-                        {video ? (
-                          <T>Could not load this video. Check the connection and try again.</T>
-                        ) : (
-                          <T>Audio unavailable</T>
-                        )}
-                      </AppText>
-                    ) : (
-                      <AppActivityIndicator
-                        color="#ffffff"
-                        accessibilityLabel={video ? gt`Loading video` : gt`Loading audio`}
-                      />
-                    )}
-                  </View>
-                )}
+      {/* A Modal is its own window: it needs its own gestures, and its insets follow its rotation only with a provider
+          inside it. */}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaProvider>
+          <ModalInsets>
+            {(insets) => (
+              <View
+                className="flex-1 bg-black"
+                style={
+                  ownChrome || landscape ? null : { paddingBottom: Math.max(insets.bottom, 8) }
+                }
+                onLayout={(event) => {
+                  const { width, height } = event.nativeEvent.layout;
+                  setSize({ width, height });
+                }}
+              >
+                {ownChrome ? null : header(insets)}
+                <View className={ownChrome || landscape ? "flex-1" : "flex-1 px-2"}>
+                  {props.uri !== null ? (
+                    <ShuttlePlayer
+                      uri={props.uri}
+                      kind={props.kind}
+                      title={props.title}
+                      environmentId={props.environmentId}
+                      layout="fill"
+                      fullscreen
+                      chrome={
+                        ownChrome
+                          ? { sideways: landscape, insets, header: header(insets) }
+                          : undefined
+                      }
+                      autoPlay={props.autoPlay !== false}
+                      cacheKey={props.cacheKey}
+                      paused={media.sharing}
+                      resolveUri={props.resolveUri}
+                      onExitFullscreen={minimize}
+                      onControlsChange={showChrome}
+                    />
+                  ) : (
+                    <View className="flex-1 items-center justify-center gap-3 px-6">
+                      {props.failed ? (
+                        <AppText className="text-center text-sm text-white/80">
+                          {video ? (
+                            <T>Could not load this video. Check the connection and try again.</T>
+                          ) : (
+                            <T>Audio unavailable</T>
+                          )}
+                        </AppText>
+                      ) : (
+                        <AppActivityIndicator
+                          color="#ffffff"
+                          accessibilityLabel={video ? gt`Loading video` : gt`Loading audio`}
+                        />
+                      )}
+                    </View>
+                  )}
+                </View>
               </View>
-            </View>
-          )}
-        </ModalInsets>
-      </SafeAreaProvider>
+            )}
+          </ModalInsets>
+        </SafeAreaProvider>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
