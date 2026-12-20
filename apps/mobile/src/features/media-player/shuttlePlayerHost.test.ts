@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { shuttleDarkScope, shuttleVideoDeckLayout } from "./shuttlePlayerHost";
+import {
+  shuttleCenterRowFit,
+  shuttleDarkScope,
+  shuttleUprightPicture,
+  shuttleVideoDeckLayout,
+} from "./shuttlePlayerHost";
 
 const PREFIX = "t3-shuttle-dark:";
 const scope = { environmentId: "env", threadId: "t1", projectId: "p1", projectIsScratch: false };
@@ -35,5 +40,52 @@ describe("shuttleVideoDeckLayout", () => {
     expect(row(424, true)).toEqual(["full", "full", "elapsed"]);
     // Larger text takes the time's room, not the buttons'.
     expect(row(370, false, 1.35)).toEqual(["elapsed", "elapsed", "elapsed"]);
+  });
+});
+
+describe("shuttleCenterRowFit", () => {
+  const wide = (fit: ReturnType<typeof shuttleCenterRowFit>) =>
+    2 * fit.skip + fit.play + 2 * fit.gap;
+
+  it("is full size on ordinary pictures and shrinks to stay on a narrow one", () => {
+    const full = { play: 64, skip: 52, gap: 28, glyph: 28 };
+    expect(shuttleCenterRowFit({ width: 370, height: 208, aspect: 16 / 9 })).toEqual(full);
+    expect(shuttleCenterRowFit({ width: 370, height: 208, aspect: null })).toEqual(full);
+    // A phone's screen recording in the chat, then sideways in full screen: never under 44 pt for that.
+    for (const area of [
+      { width: 272, height: 480 },
+      { width: 874, height: 402 },
+    ]) {
+      const fit = shuttleCenterRowFit({ ...area, aspect: 9 / 19.5 });
+      expect(wide(fit)).toBeLessThanOrEqual(area.height * (9 / 19.5));
+      expect(Math.min(fit.play, fit.skip)).toBeGreaterThanOrEqual(44);
+    }
+    expect(shuttleCenterRowFit({ width: 874, height: 402, aspect: 0.1 }).skip).toBe(44);
+  });
+
+  it("never overflows an area too small for 44 pt buttons", () => {
+    expect(wide(shuttleCenterRowFit({ width: 100, height: 300, aspect: 1 / 3 }))).toBeLessThan(101);
+    expect(shuttleCenterRowFit({ width: 370, height: 30, aspect: 12 }).play).toBeLessThanOrEqual(
+      30,
+    );
+  });
+});
+
+describe("shuttleUprightPicture", () => {
+  const phone = { screen: { width: 402, height: 874 }, top: 118, bottom: 34, side: 8 };
+
+  it("centres the picture with its deck, and gives a tall one the room that is left", () => {
+    expect(shuttleUprightPicture({ ...phone, deckHeight: 82, aspect: 2 })).toEqual({
+      left: 8,
+      top: 342,
+      width: 386,
+      height: 193,
+    });
+    expect(shuttleUprightPicture({ ...phone, deckHeight: 82, aspect: 9 / 19.5 })).toEqual({
+      left: 8,
+      top: 118,
+      width: 386,
+      height: 640,
+    });
   });
 });

@@ -15,7 +15,7 @@ import {
 import { SymbolView, type AppSymbolName, type SFSymbol } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { BackGestureBlocker } from "../../native/BackGestureBlocker";
-import { shuttleVideoDeckLayout } from "./shuttlePlayerHost";
+import { type shuttleCenterRowFit, shuttleVideoDeckLayout } from "./shuttlePlayerHost";
 import { normalizeShuttleSkip } from "./shuttleSettings";
 
 /** The Shuttle player's speeds, as on the desktop. */
@@ -491,13 +491,75 @@ export function SkipIcon(props: {
   );
 }
 
-/** Over the middle of a picture that waits for data. Takes no touches. */
-export function ShuttleSpinner() {
+/** Dark enough under white to read over a white picture. */
+const DISC_SHADE = { backgroundColor: "rgba(16,18,22,0.6)" };
+
+/**
+ * Over the middle of the picture: back, play or pause, and forward, on round shades. Only the buttons take touches, so a
+ * tap between them is a tap on the picture.
+ */
+export function ShuttleCenterRow(props: {
+  readonly fit: ReturnType<typeof shuttleCenterRowFit>;
+  readonly playing: boolean;
+  readonly buffering: boolean;
+  readonly skip: number;
+  readonly onPlayPause: () => void;
+  readonly onJump: (direction: -1 | 1) => void;
+}) {
+  const gt = useGT();
+  const { fit } = props;
+  const disc = (size: number, label: string, onPress: () => void, glyph: ReactNode) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      className="items-center justify-center rounded-full active:opacity-70"
+      style={[DISC_SHADE, { width: size, height: size }]}
+    >
+      {glyph}
+    </Pressable>
+  );
+  const jump = (direction: -1 | 1, label: string) =>
+    disc(
+      fit.skip,
+      label,
+      () => props.onJump(direction),
+      <SkipIcon direction={direction} seconds={props.skip} size={fit.glyph} />,
+    );
+  return (
+    <View pointerEvents="box-none" className="flex-row items-center" style={{ gap: fit.gap }}>
+      {jump(-1, gt`Back ${{ seconds: props.skip }} seconds`)}
+      {disc(
+        fit.play,
+        props.playing ? gt`Pause` : gt`Play`,
+        props.onPlayPause,
+        props.buffering ? (
+          <ActivityIndicator color="#ffffff" />
+        ) : (
+          <SymbolView
+            name={symbol(props.playing ? "pause.fill" : "play.fill")}
+            size={fit.glyph}
+            tintColorClassName="accent-white"
+            type="monochrome"
+          />
+        ),
+      )}
+      {jump(1, gt`Forward ${{ seconds: props.skip }} seconds`)}
+    </View>
+  );
+}
+
+/** Over the middle of a picture that waits for data while its buttons are hidden. Takes no touches. */
+export function ShuttleSpinner(props: {
+  /** The play button it stands in for (default: at full size). */
+  readonly size?: number;
+}) {
+  const size = props.size ?? 64;
   return (
     <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
       <View
-        className="size-16 items-center justify-center rounded-full"
-        style={{ backgroundColor: "rgba(16,18,22,0.6)" }}
+        className="items-center justify-center rounded-full"
+        style={[DISC_SHADE, { width: size, height: size }]}
       >
         <ActivityIndicator color="#ffffff" />
       </View>

@@ -79,3 +79,59 @@ export function shuttleVideoDeckLayout(input: {
   if (width >= buttons + full) return { pills: false, time: "full" };
   return { pills: false, time: width >= buttons + 4 + elapsed ? "elapsed" : "seekLine" };
 }
+
+/** The smallest round button a finger hits without aiming. */
+const LEAST_DISC = 44;
+const LEAST_GAP = 8;
+
+/**
+ * The round buttons over the picture (back, play, forward): at full size they are 224 pt wide. On a narrower picture
+ * they close up and shrink to 44 pt, over its black bars if need be, and only an area too small for that makes them
+ * smaller still.
+ */
+export function shuttleCenterRowFit(input: {
+  /** The area they lie in, black bars included. */
+  readonly width: number;
+  readonly height: number;
+  /** The picture's shape (16:9 until known). */
+  readonly aspect: number | null;
+}): {
+  readonly play: number;
+  readonly skip: number;
+  readonly gap: number;
+  readonly glyph: number;
+} {
+  const { width, height } = input;
+  const least = 3 * LEAST_DISC + 2 * LEAST_GAP;
+  const picture = Math.min(width, height * (input.aspect ?? 16 / 9));
+  const grow = Math.min(1, Math.max(0, (picture - 16 - least) / 76));
+  const play = LEAST_DISC + 20 * grow;
+  const shrink = Math.min(1, width / least, height / play);
+  return {
+    play: Math.floor(play * shrink),
+    skip: Math.floor((LEAST_DISC + 8 * grow) * shrink),
+    gap: Math.floor((LEAST_GAP + 20 * grow) * shrink),
+    glyph: Math.floor((20 + 8 * grow) * shrink),
+  };
+}
+
+/** Full screen upright: the picture and the deck right under it, centred together between the title bar and the edge. */
+export function shuttleUprightPicture(input: {
+  readonly screen: { readonly width: number; readonly height: number };
+  /** Kept free: the title bar, the home indicator, and the margins at the sides. */
+  readonly top: number;
+  readonly bottom: number;
+  readonly side: number;
+  readonly deckHeight: number;
+  readonly aspect: number | null;
+}): {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+} {
+  const width = Math.max(0, input.screen.width - 2 * input.side);
+  const room = input.screen.height - input.top - input.bottom - input.deckHeight;
+  const height = Math.round(Math.max(0, Math.min(width / (input.aspect ?? 16 / 9), room)));
+  return { left: input.side, top: input.top + Math.round((room - height) / 2), width, height };
+}

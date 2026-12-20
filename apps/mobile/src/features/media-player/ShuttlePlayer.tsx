@@ -17,6 +17,7 @@ import {
   useWindowDimensions,
   View,
   type StyleProp,
+  type ViewProps,
   type ViewStyle,
 } from "react-native";
 import {
@@ -42,6 +43,7 @@ import { playerStart } from "./nowPlayingState";
 import { viewerExits } from "./nowPlayingStore";
 import {
   FLOATING_DECK_REACH,
+  ShuttleCenterRow,
   ShuttleDeck,
   ShuttleSpinner,
   shuttleClock,
@@ -58,7 +60,9 @@ import {
 } from "./shuttleEngine";
 import {
   SHUTTLE_DEFAULT_DECK,
+  shuttleCenterRowFit,
   shuttleDarkScope,
+  shuttleUprightPicture,
   shuttleVideoDeckButtons,
   type ShuttlePlayerKind,
 } from "./shuttlePlayerHost";
@@ -89,8 +93,15 @@ export interface ShuttlePlayerProps {
   readonly paused?: boolean;
   /** The full-screen player itself: its button leaves full screen. */
   readonly fullscreen?: boolean;
-  /** Full screen sideways: the picture takes the whole screen and the controls float over it, clear of these edges. */
-  readonly overlay?: { readonly insets: EdgeInsets; readonly header: ReactNode };
+  /**
+   * Full screen, when the player draws the title bar and keeps clear of these edges itself. Sideways the picture takes
+   * the whole screen and the controls float over it.
+   */
+  readonly chrome?: {
+    readonly sideways: boolean;
+    readonly insets: EdgeInsets;
+    readonly header: ReactNode;
+  };
   /** Save and share in the full-screen title bar. */
   readonly actionsSource?: MediaActionsSource;
   /** Identifies the file across re-signed URLs: the native player's key (defaults to the URL sans query). */
@@ -238,23 +249,39 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reports changes only
   }, [playing]);
 
+  const t = live?.t ?? left?.t ?? 0;
+  const d = live && live.d > 0 ? live.d : meta.d || (left?.d ?? 0);
+  const aspect = live && live.width > 0 && live.height > 0 ? live.width / live.height : meta.aspect;
+
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const fullscreen = props.fullscreen === true;
-  const overlay = props.overlay ?? null;
+  const { chrome } = props;
+  const overlay = chrome?.sideways === true ? chrome : null;
+  const upright = chrome !== undefined && !chrome.sideways ? chrome : null;
 
-  // Full screen hides the deck and title bar and brings them back as useIdleControls says; elsewhere the deck stays.
+  // The buttons over the picture hide and come back as useIdleControls says, in full screen with the deck and title bar.
+  // Inline the deck under the picture stays, and so does its panel.
   const [panel, setPanel] = useState<ShuttlePanel | null>(null);
   const panelOpen = panel !== null;
   const controls = useIdleControls({
     file: key,
     playing,
-    held: !fullscreen || panelOpen,
+    held: fullscreen && panelOpen,
     initially: true,
   });
   const { wake } = controls;
   const startable = !fullscreen && live === null;
   // Audio has no picture to tap them back on.
-  const controlsUp = controls.shown || !video;
+  const controlsUp = controls.shown || !video || startable;
+  // A use keeps them up for another while. The deck inline doesn't bring them back over a picture cleared for a look.
+  const used = () => {
+    if (controlsUp) wake();
+  };
+  const jump = (direction: -1 | 1) => {
+    used();
+    if (live !== null) command(key, "skip", direction * skip);
+    else if (left !== null) load(false, Math.min(Math.max(0, t + direction * skip), d));
+  };
   const buffering = live?.buffering === true && playing;
   const { onControlsChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades the full-screen title bar with the controls
@@ -262,7 +289,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     if (fullscreen) onControlsChange?.(controlsUp);
   }, [fullscreen, controlsUp, onControlsChange]);
 
-  // A short note over the picture on a double-tap, which shows nowhere else while the deck is hidden.
+  // A short note over the picture on a double-tap, which shows nowhere else while the controls are hidden.
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipRun = useRef<{ at: number; sum: number } | null>(null);
@@ -282,21 +309,23 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   // Taps on the picture follow pictureTap. In full screen a swipe down leaves it.
   const [drag] = useState(() => new Animated.Value(0));
   const lastTap = useRef<PictureTap | null>(null);
-  const pictureWidth = useRef(0);
-  const gesture = useRef({ controlsUp: true, swiping: false });
+  const [area, setArea] = useState<{ width: number; height: number } | null>(null);
+  const gesture = useRef({ controlsUp: true, fromButton: false, swiping: false });
   const onTap = useEffectEvent((x: number) => {
     const tap = pictureTap({
       startable,
-      fraction: pictureWidth.current > 0 ? x / pictureWidth.current : 0.5,
+      fraction: area !== null && area.width > 0 ? x / area.width : 0.5,
       now: Date.now(),
       last: lastTap.current,
     });
     lastTap.current = tap.last;
-    if (tap.action === "start") playPause();
-    else if (tap.action === "controls" && fullscreen) {
+    if (tap.action === "start") {
+      wake();
+      playPause();
+    } else if (tap.action === "controls") {
       if (gesture.current.controlsUp) {
         controls.hide();
-        setPanel(null);
+        if (fullscreen) setPanel(null);
       } else wake();
     }
     if (tap.skip !== 0) doubleTapSkip(tap.skip);
@@ -309,8 +338,8 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     if (dy > 90) props.onExitFullscreen?.();
     else Animated.timing(drag, { toValue: 0, duration: 180, useNativeDriver: true }).start();
   });
-  const onTouch = useEffectEvent(() => {
-    gesture.current = { controlsUp, swiping: false };
+  const onTouch = useEffectEvent((fromButton: boolean) => {
+    gesture.current = { controlsUp, fromButton, swiping: false };
   });
   const onMove = useEffectEvent((dx: number, dy: number) => {
     if (!fullscreen) return;
@@ -320,7 +349,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const onRelease = useEffectEvent((touch: NativeTouchEvent, dx: number, dy: number) => {
     if (gesture.current.swiping) onSwipe(dy, true);
     // locationX counts from whichever view was touched; in full screen that can be part of the floating controls.
-    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10)
+    else if (!gesture.current.fromButton && Math.abs(dx) < 10 && Math.abs(dy) < 10)
       onTap(fullscreen ? touch.pageX : touch.locationX);
   });
   const onCancel = useEffectEvent(() => {
@@ -330,16 +359,13 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: (_, g) => g.dy > 12 && g.dy > Math.abs(g.dx),
-      onPanResponderGrant: () => onTouch(),
+      // A finger that had moved before it came here slid off a button, which is no tap on the picture.
+      onPanResponderGrant: (_, g) => onTouch(g.moveX !== 0 || g.moveY !== 0),
       onPanResponderMove: (_, g) => onMove(g.dx, g.dy),
       onPanResponderRelease: (event, g) => onRelease(event.nativeEvent, g.dx, g.dy),
       onPanResponderTerminate: () => onCancel(),
     }),
   );
-
-  const t = live?.t ?? left?.t ?? 0;
-  const d = live && live.d > 0 ? live.d : meta.d || (left?.d ?? 0);
-  const aspect = live && live.width > 0 && live.height > 0 ? live.width / live.height : meta.aspect;
 
   const deck = (
     <ShuttleDeck
@@ -357,20 +383,16 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       fullscreen={fullscreen}
       rotatable={video && canRotateFullscreenVideo}
       onPlayPause={() => {
-        wake();
+        used();
         playPause();
       }}
-      onJump={(direction) => {
-        wake();
-        if (live !== null) command(key, "skip", direction * skip);
-        else if (left !== null) load(false, Math.min(Math.max(0, t + direction * skip), d));
-      }}
+      onJump={jump}
       onSeek={(next) => {
-        wake();
+        used();
         if (live === null) load(false, next);
         else command(key, "seek", next);
       }}
-      onScrub={() => wake()}
+      onScrub={used}
       onMute={() => {
         if (live !== null) command(key, "mute", live.muted ? 0 : 1);
       }}
@@ -429,17 +451,40 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       </>
     ) : null;
 
+  const rowFit = area === null ? null : shuttleCenterRowFit({ ...area, aspect });
+  // Sideways an open panel covers the middle of the picture.
+  const middle =
+    overlay !== null && panelOpen ? null : controlsUp && rowFit !== null ? (
+      <ShuttleCenterRow
+        fit={rowFit}
+        playing={playing}
+        buffering={buffering}
+        skip={skip}
+        onPlayPause={() => {
+          used();
+          playPause();
+        }}
+        onJump={jump}
+      />
+    ) : buffering ? (
+      <ShuttleSpinner size={rowFit?.play} />
+    ) : null;
+
   const pictureArea = video ? (
     <View
       className="flex-1 overflow-hidden bg-black"
       onLayout={(event) => {
-        pictureWidth.current = event.nativeEvent.layout.width;
+        const { width, height } = event.nativeEvent.layout;
+        setArea({ width, height });
       }}
     >
       {surface}
-      <View className="absolute inset-0 items-center justify-center" {...picture.panHandlers}>
-        {/* Sideways an open panel covers the middle of the picture. */}
-        {buffering && !(overlay !== null && panelOpen) ? <ShuttleSpinner /> : null}
+      {/* Full screen upright takes touches all over the screen instead, not only on the picture. */}
+      <View
+        className="absolute inset-0 items-center justify-center"
+        {...(upright === null ? picture.panHandlers : null)}
+      >
+        {middle}
         {overlayControls}
         {notice !== null ? (
           <View
@@ -494,7 +539,6 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     />
   ) : null;
 
-  // Full screen: portrait centres the picture with the deck under it; sideways the picture is the whole screen.
   if (props.layout === "fill") {
     return (
       <Animated.View
@@ -506,6 +550,17 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       >
         {overlay !== null ? (
           pictureArea
+        ) : upright !== null ? (
+          <UprightScreen
+            chrome={upright}
+            aspect={aspect}
+            deck={deck}
+            deckShown={controlsUp}
+            touches={picture.panHandlers}
+            unavailable={unavailable}
+          >
+            {pictureArea}
+          </UprightScreen>
         ) : (
           <FillColumn
             aspect={video ? aspect : null}
@@ -515,7 +570,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
             {pictureArea}
           </FillColumn>
         )}
-        {unavailable}
+        {upright === null ? unavailable : null}
         {fullscreenPlayer}
       </Animated.View>
     );
@@ -588,7 +643,69 @@ function IntrinsicColumn(props: {
   );
 }
 
-/** Full screen, portrait (and fill views): the picture centred at its shape with the deck right under it. */
+/**
+ * A video full screen, upright: the picture centred with the deck right under it. It takes touches all over the screen,
+ * so a tap beside the picture, or between the buttons of the deck and title bar, hides or shows the controls too.
+ */
+function UprightScreen(props: {
+  readonly chrome: { readonly insets: EdgeInsets; readonly header: ReactNode };
+  readonly aspect: number | null;
+  readonly deck: ReactNode;
+  readonly deckShown: boolean;
+  readonly touches: ViewProps;
+  readonly unavailable: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { insets, header } = props.chrome;
+  const [screen, setScreen] = useState({ width: 0, height: 0 });
+  // One title line's until measured.
+  const [headerHeight, setHeaderHeight] = useState(insets.top + 56);
+  const [deckHeight, setDeckHeight] = useState<number>(SHUTTLE_DEFAULT_DECK.video);
+  const picture = shuttleUprightPicture({
+    screen,
+    top: headerHeight,
+    bottom: Math.max(insets.bottom, 8),
+    side: 8,
+    deckHeight,
+    aspect: props.aspect,
+  });
+  return (
+    <View
+      className="flex-1"
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setScreen({ width, height });
+      }}
+      {...props.touches}
+    >
+      <View className="absolute" style={picture}>
+        {props.children}
+      </View>
+      <View
+        className="absolute"
+        style={{
+          left: picture.left,
+          width: picture.width,
+          top: picture.top + picture.height,
+          opacity: props.deckShown ? 1 : 0,
+        }}
+        pointerEvents={props.deckShown ? "auto" : "none"}
+        onLayout={(event) => setDeckHeight(event.nativeEvent.layout.height)}
+      >
+        {props.deck}
+      </View>
+      {props.unavailable}
+      <View
+        className="absolute top-0 right-0 left-0"
+        onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}
+      >
+        {header}
+      </View>
+    </View>
+  );
+}
+
+/** A view filled by a player (and audio full screen, upright): the picture at its shape with the deck under it. */
 function FillColumn(props: {
   readonly aspect: number | null;
   readonly deck: ReactNode;
@@ -657,6 +774,8 @@ export function ShuttleFullscreen(props: {
     onExit: props.onExit,
   });
   const media = useMediaActions(props.actionsSource, minimize);
+  // The player draws the title bar over itself. An audio file's upright one stays above the player.
+  const ownChrome = props.uri !== null && (landscape || video);
   const [chrome] = useState(() => new Animated.Value(1));
   const [chromeShown, setChromeShown] = useState(true);
   const showChrome = (visible: boolean) => {
@@ -681,14 +800,9 @@ export function ShuttleFullscreen(props: {
     <Animated.View
       pointerEvents={chromeShown ? "auto" : "none"}
       style={[
-        { opacity: chrome },
+        { opacity: chrome, paddingTop: insets.top },
         landscape
-          ? {
-              paddingTop: insets.top,
-              paddingLeft: insets.left,
-              paddingRight: insets.right,
-              paddingBottom: 16,
-            }
+          ? { paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: 16 }
           : null,
       ]}
     >
@@ -729,18 +843,14 @@ export function ShuttleFullscreen(props: {
           {(insets) => (
             <View
               className="flex-1 bg-black"
-              style={
-                landscape
-                  ? null
-                  : { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 8) }
-              }
+              style={ownChrome || landscape ? null : { paddingBottom: Math.max(insets.bottom, 8) }}
               onLayout={(event) => {
                 const { width, height } = event.nativeEvent.layout;
                 setSize({ width, height });
               }}
             >
-              {landscape && props.uri !== null ? null : header(insets)}
-              <View className={landscape ? "flex-1" : "flex-1 px-2"}>
+              {ownChrome ? null : header(insets)}
+              <View className={ownChrome || landscape ? "flex-1" : "flex-1 px-2"}>
                 {props.uri !== null ? (
                   <ShuttlePlayer
                     uri={props.uri}
@@ -749,7 +859,11 @@ export function ShuttleFullscreen(props: {
                     environmentId={props.environmentId}
                     layout="fill"
                     fullscreen
-                    overlay={landscape ? { insets, header: header(insets) } : undefined}
+                    chrome={
+                      ownChrome
+                        ? { sideways: landscape, insets, header: header(insets) }
+                        : undefined
+                    }
                     autoPlay={props.autoPlay !== false}
                     cacheKey={props.cacheKey}
                     paused={media.sharing}
