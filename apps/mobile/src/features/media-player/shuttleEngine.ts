@@ -224,6 +224,13 @@ export function useShuttleEngine(key: string | null, follow = true): ShuttleEngi
   );
 }
 
+/** The shape (width / height) of the picture of `key` while it is the engine's item; null until known. */
+export function useShuttleAspect(key: string): number | null {
+  return useSyncExternalStore(subscribeShuttleEngine, () =>
+    state?.key === key && state.width > 0 && state.height > 0 ? state.width / state.height : null,
+  );
+}
+
 /**
  * Where `key`'s file was left while the engine holds another one, or none; null at its start. Without `identity`, the
  * one it last loaded with. Null too while the same file plays under another key, whose clock would redraw this one.

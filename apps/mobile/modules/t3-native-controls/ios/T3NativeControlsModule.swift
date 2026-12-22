@@ -269,30 +269,73 @@ public final class T3NativeControlsModule: Module {
   }
 
   /// Full-screen video on iPhone: "open" lets the screen follow the device into landscape (rotation lock still holds it),
-  /// "rotate" swaps portrait and landscape right, and "close" returns to the app's portrait. Landscape left is reached
-  /// only by turning the device; "rotate" leaves it for portrait too. Returns the orientation asked for.
+  /// "landscape" goes sideways (landscape right) or stays in the sideways view it is in, "rotate" swaps portrait and
+  /// landscape right, "leave" comes right before the viewer is dismissed, so UIKit brings the app back upright with it
+  /// instead of showing it sideways first, and "close" makes sure of portrait. Landscape left is reached only by turning
+  /// the device; "rotate" leaves it for portrait too. Returns the orientation asked for.
   @JS
   @MainActor
   func videoFullscreenOrientation(action: String) async -> String {
     guard UIDevice.current.userInterfaceIdiom == .phone, let windowScene = Self.foregroundWindowScene() else {
       return "unsupported"
     }
-    T3WorkspaceOrientationSubscriber.videoFullscreen = action != "close"
-    let target: UIInterfaceOrientationMask? = action == "rotate"
-      ? (windowScene.effectiveGeometry.interfaceOrientation.isLandscape ? .portrait : .landscapeRight)
-      : action == "open" ? nil : .portrait
-    for window in windowScene.windows {
-      var controller = window.rootViewController
-      while let current = controller {
-        current.setNeedsUpdateOfSupportedInterfaceOrientations()
-        controller = current.presentedViewController
+    T3WorkspaceOrientationSubscriber.videoFullscreen = action != "leave" && action != "close"
+    let current = windowScene.effectiveGeometry.interfaceOrientation
+    switch action {
+    case "leave":
+      return "portrait"
+    case "open":
+      Self.updateSupportedOrientations(in: windowScene)
+      return "follow"
+    case "landscape":
+      // Opened sideways to match a phone already held that way: the scene still reports portrait here,
+      // and a turn requested now would replay the rotation.
+      if !current.isLandscape, windowScene.windows.contains(where: { $0.bounds.width > $0.bounds.height }) {
+        Self.updateSupportedOrientations(in: windowScene)
+        return "follow"
       }
+      Self.turn(windowScene, to: current.isLandscape ? .landscape : .landscapeRight)
+      return "landscape"
+    case "rotate":
+      Self.turn(windowScene, to: current.isLandscape ? .portrait : .landscapeRight)
+      return current.isLandscape ? "portrait" : "landscape-right"
+    default:
+      // A request made while the viewer is being dismissed can get lost.
+      let transition = Self.presentedControllers(in: windowScene).lazy.compactMap(\.transitionCoordinator).first
+      let turnBack = {
+        guard !T3WorkspaceOrientationSubscriber.videoFullscreen else { return }
+        Self.turn(windowScene, to: .portrait)
+      }
+      if let transition {
+        transition.animate(alongsideTransition: nil) { _ in turnBack() }
+      } else {
+        turnBack()
+      }
+      return "portrait"
     }
-    guard let target else { return "follow" }
-    windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { error in
-      NSLog("T3NativeControls videoFullscreenOrientation(\(action)) failed: \(error)")
+  }
+
+  @MainActor
+  private static func turn(_ windowScene: UIWindowScene, to orientations: UIInterfaceOrientationMask) {
+    updateSupportedOrientations(in: windowScene)
+    windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations)) { error in
+      NSLog("T3NativeControls videoFullscreenOrientation failed: \(error)")
     }
-    return target == .landscapeRight ? "landscape-right" : "portrait"
+  }
+
+  @MainActor
+  private static func updateSupportedOrientations(in windowScene: UIWindowScene) {
+    for controller in presentedControllers(in: windowScene) {
+      controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+    }
+  }
+
+  /// Every window's root view controller and what is presented over it.
+  @MainActor
+  private static func presentedControllers(in windowScene: UIWindowScene) -> [UIViewController] {
+    windowScene.windows.compactMap(\.rootViewController).flatMap { root in
+      Array(sequence(first: root, next: \.presentedViewController))
+    }
   }
 
   /// The Shuttle player streams through a loopback cache (see T3MediaProxy); nil leaves the WebView on `url`.

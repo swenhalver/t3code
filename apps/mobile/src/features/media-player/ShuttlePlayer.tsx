@@ -56,6 +56,7 @@ import {
   shuttleEngineState,
   shuttleLoad,
   shuttleSetSkip,
+  useShuttleAspect,
   useShuttleEngine,
   useShuttleLeftAt,
 } from "./shuttleEngine";
@@ -423,7 +424,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       onFullscreen={
         fullscreen ? props.onExitFullscreen : video ? () => setFullscreenOpen(true) : undefined
       }
-      onRotate={() => videoFullscreenOrientation("rotate")}
+      onRotate={() => void videoFullscreenOrientation("rotate")}
       onPanel={setPanel}
     />
   );
@@ -555,6 +556,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       actionsSource={props.actionsSource}
       cacheKey={key}
       resolveUri={props.resolveUri}
+      aspect={aspect}
       autoPlay={false}
       onExit={() => setFullscreenOpen(false)}
     />
@@ -764,7 +766,8 @@ function ModalInsets(props: { readonly children: (insets: EdgeInsets) => ReactNo
 /**
  * The full-screen Shuttle player (the app's own screen, not AVKit's): the same native playback as the inline player, so
  * opening and closing it never stops the sound. Sideways the picture takes the whole screen with the controls floating
- * over it; on iPhone Rotate turns the screen even under the rotation lock, and closing returns to portrait.
+ * over it. On iPhone a wide video opens sideways, Rotate turns the screen, both even under the rotation lock, and closing
+ * returns to portrait.
  */
 export function ShuttleFullscreen(props: {
   /** Null while the file's URL is being minted. */
@@ -776,6 +779,8 @@ export function ShuttleFullscreen(props: {
   readonly actionsSource?: MediaActionsSource;
   readonly cacheKey: string;
   readonly resolveUri?: () => Promise<string | null>;
+  /** The picture's shape, when the opener knows it before the player does. */
+  readonly aspect?: number | null;
   /** Starts playing unless its file already plays (default true: a link or tile opened full screen). */
   readonly autoPlay?: boolean;
   /** Leaves the viewer; the file plays on (or stays paused) in the now-playing bar unless × closed it. */
@@ -787,13 +792,33 @@ export function ShuttleFullscreen(props: {
   const screen = useWindowDimensions();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const { width, height } = size ?? screen;
-  const landscape = width > height;
   const video = props.kind === "video";
-  const { close, minimize } = viewerExits({
+  // A wide video is presented sideways, so neither it nor the thread behind it is seen turning. That needs the iPhone to
+  // allow landscape first. One whose shape is known only later turns when it is, unless the screen has turned by then.
+  const engineAspect = useShuttleAspect(props.cacheKey);
+  const wide = canRotateFullscreenVideo && video && (engineAspect ?? props.aspect ?? 0) > 1;
+  const [presentsSideways] = useState(wide);
+  const [mayPresent, setMayPresent] = useState(!canRotateFullscreenVideo);
+  const [presented, setPresented] = useState(false);
+  const turned = useRef(false);
+  // The size is still the upright one while a sideways viewer fades in.
+  const sidewaysAhead =
+    presentsSideways && !presented
+      ? {
+          width: Math.max(screen.width, screen.height),
+          height: Math.min(screen.width, screen.height),
+        }
+      : null;
+  const landscape = sidewaysAhead !== null || width > height;
+  const exits = viewerExits({
     key: props.cacheKey,
     closePlayer: closeNowPlaying,
     onExit: props.onExit,
   });
+  // Before anything else: stopping the player already takes the viewer away when it was opened from the pill.
+  const leave = (exit: () => void) => () => void videoFullscreenOrientation("leave").then(exit);
+  const close = leave(exits.close);
+  const minimize = leave(exits.minimize);
   const media = useMediaActions(props.actionsSource, minimize);
   // The player draws the title bar over itself. An audio file's upright one stays above the player.
   const ownChrome = props.uri !== null && (landscape || video);
@@ -809,13 +834,26 @@ export function ShuttleFullscreen(props: {
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks full-screen video open for inline players and lets the iPhone turn while it is
   useEffect(() => {
+    let open = true;
     fullscreenVideoOpened();
-    videoFullscreenOrientation("open");
+    void videoFullscreenOrientation("open").then(() => {
+      if (open) setMayPresent(true);
+    });
     return () => {
+      open = false;
       fullscreenVideoClosed();
-      videoFullscreenOrientation("close");
+      void videoFullscreenOrientation("close");
     };
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- turns the iPhone's screen once per opening
+  useEffect(() => {
+    if (!presented || turned.current) return;
+    if (landscape && !presentsSideways) turned.current = true;
+    else if (wide) {
+      turned.current = true;
+      void videoFullscreenOrientation("landscape");
+    }
+  }, [presented, landscape, presentsSideways, wide]);
 
   const header = (insets: EdgeInsets) => (
     <Animated.View
@@ -851,10 +889,15 @@ export function ShuttleFullscreen(props: {
 
   return (
     <Modal
-      visible
+      visible={mayPresent}
       animationType="fade"
       presentationStyle="fullScreen"
-      supportedOrientations={["portrait", "landscape-left", "landscape-right"]}
+      supportedOrientations={
+        presentsSideways && !presented
+          ? ["landscape-left", "landscape-right"]
+          : ["portrait", "landscape-left", "landscape-right"]
+      }
+      onShow={() => setPresented(true)}
       onRequestClose={minimize}
       statusBarTranslucent
     >
@@ -865,9 +908,10 @@ export function ShuttleFullscreen(props: {
           <ModalInsets>
             {(insets) => (
               <View
-                className="flex-1 bg-black"
+                className={sidewaysAhead === null ? "flex-1 bg-black" : "bg-black"}
                 style={
-                  ownChrome || landscape ? null : { paddingBottom: Math.max(insets.bottom, 8) }
+                  sidewaysAhead ??
+                  (ownChrome || landscape ? null : { paddingBottom: Math.max(insets.bottom, 8) })
                 }
                 onLayout={(event) => {
                   const { width, height } = event.nativeEvent.layout;
