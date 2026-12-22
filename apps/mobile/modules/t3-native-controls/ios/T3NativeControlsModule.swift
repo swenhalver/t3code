@@ -108,6 +108,11 @@ public final class T3NativeControlsModule: Module {
       Prop("source") { (view: T3ShuttleVideoView, value: String) in view.source = value }
       Prop("inverted") { (view: T3ShuttleVideoView, value: Bool) in view.inverted = value }
       Prop("fill") { (view: T3ShuttleVideoView, value: Bool) in view.fill = value }
+      AsyncFunction("copyFrame") { (view: T3ShuttleVideoView, promise: Promise) in
+        Task { @MainActor in
+          do { promise.resolve(try await view.copyFrame()) } catch { promise.reject(error) }
+        }
+      }
     }
 
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }

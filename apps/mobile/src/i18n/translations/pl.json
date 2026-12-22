@@ -13672,6 +13672,9 @@
   "191fbce0f977ee6b": "Aplikacja",
   "bdbb9f9945e2b8cf": "Opuść pełny ekran",
   "6c2d7560f06ab8b3": "Full screen",
+  "a46a358e89c3e82f": "Nie udało się skopiować tej klatki",
+  "190dfee221e5881c": "Skopiowano klatkę",
+  "06e6875d29ef2418": "Poczekaj, aż pojawi się obraz",
   "d3a4862f72c90c1e": "Tej aplikacji nie można wyświetlić.",
   "993cd6be4bbfd191": ["aplikacja ", ["server"]],
   "e9c0acfbae2d8a4e": [
@@ -14952,6 +14955,7 @@
   "fa081cfca6657e83": "Unmute",
   "fdacfa462e6fa207": "Mute",
   "a5ffd1c487043d19": ["Playback speed ", ["speed"]],
+  "e4b6ceb7655a1a2e": "Skopiuj klatkę",
   "c69b98b43ca26ffb": "Rotate",
   "88e63f144acff25e": "Zatrzymaj czytanie",
   "912fdb97fe4427d7": "Anuluj generowanie mowy",

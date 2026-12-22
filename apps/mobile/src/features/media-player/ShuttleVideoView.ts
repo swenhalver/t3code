@@ -1,9 +1,16 @@
 import { requireNativeView } from "expo";
+import type { Ref } from "react";
 import type { ViewProps } from "react-native";
 
 import { shuttleEngineSupported } from "./shuttleEngine";
 
+export interface ShuttleVideoHandle {
+  /** Copies the frame shown to the clipboard, at the video's full size; false while there is none yet. */
+  copyFrame(): Promise<boolean>;
+}
+
 export interface ShuttleVideoProps extends ViewProps {
+  readonly ref?: Ref<ShuttleVideoHandle>;
   readonly playerKey: string;
   /** The file, for a still while the engine plays something else. Empty: no still. */
   readonly source: string;

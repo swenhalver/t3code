@@ -44,12 +44,15 @@ export function shuttleDarkScope(scope: ShuttleThreadScope | null): ShuttleDarkS
 /** Deck heights before the deck is measured (a phone-width player at the default text size). */
 export const SHUTTLE_DEFAULT_DECK = { video: 82, audio: 86 } as const;
 
-/** The video deck's padding and its buttons side by side; everything but speed is 36 pt wide whatever the text size. */
+/**
+ * The video deck's padding and its buttons side by side; everything but speed is 36 pt wide whatever the text size, and
+ * narrower only on a screen without the room.
+ */
 export function shuttleVideoDeckButtons(input: {
   readonly rotate: boolean;
   readonly fontScale: number;
 }): number {
-  return 16 + (input.rotate ? 7 : 6) * 36 + Math.max(40, speedWidth(input.fontScale));
+  return 16 + (input.rotate ? 8 : 7) * 36 + Math.max(40, speedWidth(input.fontScale));
 }
 
 /** "2.5×", the widest speed, in its button. */

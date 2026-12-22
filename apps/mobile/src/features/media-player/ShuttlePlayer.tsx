@@ -72,6 +72,7 @@ import { shuttleMediaIdentity } from "./shuttleMediaIdentity";
 import { pictureTap, type PictureTap } from "./shuttlePictureTap";
 import { savedShuttlePosition } from "./shuttlePositions";
 import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
+import { ShuttleNotice, useCopyFrame, useShuttleNotice } from "./ShuttleNotice";
 import { ShuttleThreadScopeContext, ThreadMediaMessageContext } from "./shuttleThreadScope";
 import { ShuttleVideo } from "./ShuttleVideoView";
 import { ShuttleZoom } from "./ShuttleZoom";
@@ -299,9 +300,9 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     if (fullscreen) onControlsChange?.(controlsUp);
   }, [fullscreen, controlsUp, onControlsChange]);
 
-  // A short note over the picture on a double-tap, which shows nowhere else while the controls are hidden.
-  const [notice, setNotice] = useState<string | null>(null);
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A double-tap shows nowhere else while the controls are hidden.
+  const { notice, show } = useShuttleNotice();
+  const { video: videoView, copyFrame } = useCopyFrame(show);
   const skipRun = useRef<{ at: number; sum: number } | null>(null);
   const doubleTapSkip = (direction: -1 | 1) => {
     if (live === null) return;
@@ -311,9 +312,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     skipRun.current = { at: now, sum };
     command(key, "skip", direction * skip);
     const target = Math.min(Math.max(0, live.t + direction * skip), live.d || Infinity);
-    setNotice(`${sum < 0 ? "−" : "+"}${Math.abs(sum)} s  ·  ${shuttleClock(target)}`);
-    if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(null), 1200);
+    show(`${sum < 0 ? "−" : "+"}${Math.abs(sum)} s  ·  ${shuttleClock(target)}`, 1200);
   };
 
   // Taps on the picture follow pictureTap. In full screen a swipe down leaves it, unless the picture is zoomed.
@@ -421,6 +420,10 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
       }}
       onDark={(on) => saveShuttleDark(darkScope.key, on)}
       onSkip={saveShuttleSkip}
+      onCopyFrame={() => {
+        used();
+        copyFrame();
+      }}
       onFullscreen={
         fullscreen ? props.onExitFullscreen : video ? () => setFullscreenOpen(true) : undefined
       }
@@ -432,6 +435,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
   const surface =
     ShuttleVideo !== null ? (
       <ShuttleVideo
+        ref={videoView}
         playerKey={key}
         source={playbackUrl}
         posterTime={stillAt}
@@ -504,13 +508,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
     >
       {middle}
       {notice !== null ? (
-        <View
-          pointerEvents="none"
-          className="absolute self-center rounded-md px-2.5 py-1"
-          style={{ top: overlay !== null ? "20%" : "11%", backgroundColor: "rgba(16,18,22,0.8)" }}
-        >
-          <AppText className="font-t3-medium text-sm tabular-nums text-white">{notice}</AppText>
-        </View>
+        <ShuttleNotice text={notice} top={overlay !== null ? "20%" : undefined} />
       ) : null}
     </ShuttleZoom>
   );

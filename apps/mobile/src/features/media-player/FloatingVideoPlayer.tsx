@@ -63,6 +63,7 @@ import { saveShuttleDark, useShuttleDark } from "./shuttleDark";
 import { ShuttleDeck, ShuttleSpinner, type ShuttlePanel } from "./ShuttleDeck";
 import { command, useShuttleEngine } from "./shuttleEngine";
 import { SHUTTLE_DEFAULT_DECK, shuttleDarkScope } from "./shuttlePlayerHost";
+import { ShuttleNotice, useCopyFrame, useShuttleNotice } from "./ShuttleNotice";
 import { saveShuttleSkip, useShuttleSkip } from "./shuttleSettings";
 import { ShuttleVideo } from "./ShuttleVideoView";
 import { useIdleControls } from "./useIdleControls";
@@ -161,6 +162,8 @@ function FloatingPicture(props: {
   // VoiceOver can't tap the picture to bring them back, so they never leave under it.
   const controlsShown = useScreenReader() || controls.shown;
   if (!controlsShown && panel !== null) setPanel(null);
+  const { notice, show } = useShuttleNotice();
+  const { video, copyFrame } = useCopyFrame(show);
   const insets = useSafeAreaInsets();
   const surroundings = useSyncExternalStore(
     subscribeFloatingPlayerSurroundings,
@@ -298,6 +301,7 @@ function FloatingPicture(props: {
                   onPanel={setPanel}
                   onScrub={(t) => setScrubbing(t !== null)}
                   onDark={(on) => saveShuttleDark(darkKey, on)}
+                  onCopyFrame={copyFrame}
                   onFullscreen={props.onOpen}
                 />
               </View>
@@ -325,6 +329,7 @@ function FloatingPicture(props: {
                     className="flex-1 items-center"
                   >
                     <ShuttleVideo
+                      ref={video}
                       playerKey={item.key}
                       source=""
                       posterTime={0}
@@ -333,6 +338,7 @@ function FloatingPicture(props: {
                     />
                   </Pressable>
                   {buffering ? <ShuttleSpinner /> : null}
+                  {notice !== null ? <ShuttleNotice text={notice} /> : null}
                   <Animated.View
                     pointerEvents={controlsShown ? "box-none" : "none"}
                     accessibilityElementsHidden={!controlsShown}
@@ -414,6 +420,7 @@ function FloatingDeck(props: {
   readonly onPanel: (panel: ShuttlePanel | null) => void;
   readonly onScrub: (t: number | null) => void;
   readonly onDark: (on: boolean) => void;
+  readonly onCopyFrame: () => void;
   readonly onFullscreen: () => void;
 }) {
   const { playerKey } = props;
@@ -445,6 +452,7 @@ function FloatingDeck(props: {
       onLoop={(on) => command(playerKey, "loop", on ? 1 : 0)}
       onDark={props.onDark}
       onSkip={saveShuttleSkip}
+      onCopyFrame={props.onCopyFrame}
       onFullscreen={props.onFullscreen}
       onRotate={() => {}}
     />

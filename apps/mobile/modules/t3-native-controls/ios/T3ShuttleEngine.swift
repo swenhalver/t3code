@@ -3,6 +3,7 @@ import CoreImage
 import ExpoModulesCore
 import MediaPlayer
 import UIKit
+import UniformTypeIdentifiers
 
 /// The T3 Shuttle player's one native player: a single AVPlayer that decodes and plays the film (or audio file) the
 /// app is playing, its picture and its sound, wherever it shows. Players on screen (`T3ShuttleVideoView`) attach a layer
@@ -314,6 +315,18 @@ final class T3ShuttleEngine: NSObject {
     return !playerItem.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(target) }
   }
 
+  /// The frame the player's layers show; one a seek is about to show counts, as the clock is already there. Nil while
+  /// there is none.
+  var frame: T3ShuttleFrame? {
+    guard let playerItem = player.currentItem, playerItem.status == .readyToPlay, pendingStart == nil,
+          seekTarget == nil || !starved else { return nil }
+    return T3ShuttleFrame(
+      asset: playerItem.asset,
+      time: seekTarget.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? player.currentTime(),
+      inverted: playerItem.videoComposition != nil
+    )
+  }
+
   // MARK: - Surfaces
 
   func attach(_ surface: T3ShuttleVideoView) { surfaces.add(surface) }
@@ -618,6 +631,50 @@ final class T3ShuttleEngine: NSObject {
   }
 }
 
+/// A frame on screen, to be read from the file once more at its full size.
+struct T3ShuttleFrame {
+  /// A file whose bytes stopped arriving must not keep the button waiting.
+  private static let patience: TimeInterval = 10
+
+  let asset: AVAsset
+  let time: CMTime
+  /// Dark mode. The generator takes the player's composition only for a file on this device, not for a streamed one.
+  let inverted: Bool
+
+  /// Returns once the picture is on the clipboard, a PNG of the video's full size.
+  func copy() async throws {
+    let png = try await png()
+    let clipboard = UIPasteboard.general
+    let before = clipboard.changeCount
+    clipboard.setData(png, forPasteboardType: UTType.png.identifier)
+    guard clipboard.changeCount != before else { throw CocoaError(.fileWriteUnknown) }
+  }
+
+  private func png() async throws -> Data {
+    guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.featureUnsupported) }
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let deadline = Task {
+      try await Task.sleep(for: .seconds(Self.patience))
+      generator.cancelAllCGImageGeneration()
+    }
+    defer { deadline.cancel() }
+    // At its very end, or while longer sound plays on, a video shows its last frame, but there is none to read there.
+    let last = try await track.load(.timeRange).end - CMTime(value: 1, timescale: 600)
+    let picture = try await generator.image(at: min(time, last)).image
+    let image = CIImage(cgImage: picture)
+    // The video's own colour space keeps its values as they are; Dark mode's are worked out in sRGB.
+    let own = inverted ? nil : picture.colorSpace
+    guard let space = own ?? CGColorSpace(name: CGColorSpace.sRGB),
+          let png = CIContext().pngRepresentation(
+            of: inverted ? T3ShuttleEngine.inverted(image) : image, format: .RGBA8, colorSpace: space
+          ) else { throw CocoaError(.fileWriteUnknown) }
+    return png
+  }
+}
+
 /// Where a Shuttle player shows its picture: the engine's player while it plays this view's item (`playerKey`), else
 /// a still of the file at `posterTime`. Reports the file's shape and length as soon as they load (`onMetadata`), so the
 /// player is laid out before anything plays.
@@ -629,6 +686,8 @@ final class T3ShuttleVideoView: ExpoView {
   private var readyObservation: NSKeyValueObservation?
   private var posterTask: Task<Void, Never>?
   private var posterImage: CGImage?
+  /// The frame in `posterImage`.
+  private var posterFrame = CMTime.zero
   private var loadedSource: String?
   private var film: (asset: AVURLAsset, duration: Double)?
 
@@ -728,14 +787,25 @@ final class T3ShuttleVideoView: ExpoView {
     generator.maximumSize = CGSize(width: 1280, height: 1280)
     if posterTime > 0 {
       // By default any keyframe near the time will do, seconds away from where the film was left.
-      generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 10)
-      generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+      generator.requestedTimeToleranceBefore = .zero
+      generator.requestedTimeToleranceAfter = .zero
     }
     let at = max(0.05, min(posterTime, max(0, film.duration - 0.1)))
     let time = CMTime(seconds: at, preferredTimescale: 600)
     guard let still = try? await generator.image(at: time), !Task.isCancelled else { return }
     posterImage = still.image
+    posterFrame = still.actualTime
     drawPoster()
+  }
+
+  /// Copies the frame shown here to the clipboard. False: there is none yet.
+  func copyFrame() async throws -> Bool {
+    let still = film.flatMap { film in
+      posterImage.map { _ in T3ShuttleFrame(asset: film.asset, time: posterFrame, inverted: inverted) }
+    }
+    guard let frame = poster.isHidden ? T3ShuttleEngine.shared.frame : still else { return false }
+    try await frame.copy()
+    return true
   }
 
   private func drawPoster() {

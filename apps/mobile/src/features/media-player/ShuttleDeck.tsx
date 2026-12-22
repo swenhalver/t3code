@@ -100,7 +100,7 @@ function DeckButton(props: {
       accessibilityState={props.active === undefined ? undefined : { expanded: props.active }}
       hitSlop={props.floating ? FLOATING_SLOP : 4}
       onPress={props.onPress}
-      className={`${props.floating ? "h-8" : "h-10"} w-9 items-center justify-center rounded-md active:opacity-60`}
+      className={`${props.floating ? "h-8" : "h-10"} w-9 shrink items-center justify-center rounded-md active:opacity-60`}
     >
       {typeof props.icon === "string" ? (
         <SymbolView
@@ -209,6 +209,8 @@ export interface ShuttleDeckProps {
   readonly onLoop: (on: boolean) => void;
   readonly onDark: (on: boolean) => void;
   readonly onSkip: (seconds: number) => void;
+  /** Copies the frame on screen (videos only). */
+  readonly onCopyFrame: () => void;
   readonly onFullscreen?: () => void;
   readonly onRotate: () => void;
   readonly panel: ShuttlePanel | null;
@@ -223,7 +225,10 @@ function PanelScroll(props: { readonly children: ReactNode }) {
   );
 }
 
-/** The Shuttle player's deck: the seek bar, then play, a video's skips, mute, time, speed, settings and full screen. */
+/**
+ * The Shuttle player's deck: the seek bar, then play, a video's skips, mute, time, speed, a video's Copy frame, settings and
+ * full screen.
+ */
 export function ShuttleDeck(props: ShuttleDeckProps) {
   const gt = useGT();
   const tone = props.floating ? FLOATING : THEMED;
@@ -418,6 +423,15 @@ export function ShuttleDeck(props: ShuttleDeckProps) {
             </Text>
           </Pressable>
         )}
+        {video ? (
+          <DeckButton
+            label={gt`Copy frame`}
+            icon="camera"
+            tone={tone}
+            floating={props.floating}
+            onPress={props.onCopyFrame}
+          />
+        ) : null}
         <DeckButton
           label={gt`Settings`}
           icon="gearshape"
