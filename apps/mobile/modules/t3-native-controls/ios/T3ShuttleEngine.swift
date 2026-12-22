@@ -235,7 +235,7 @@ final class T3ShuttleEngine: NSObject {
   /// Jumps by `seconds` from where the last jump is headed (or the playhead): quick taps add up.
   func skip(key: String, by delta: Double) {
     guard item?.key == key else { return }
-    seek(to: (seekTarget ?? seconds(of: player.currentTime())) + delta)
+    seek(to: clock + delta)
   }
 
   func setRate(key: String, _ value: Double) {
@@ -289,7 +289,7 @@ final class T3ShuttleEngine: NSObject {
     let size = playerItem?.presentationSize ?? .zero
     return [
       "key": item.key,
-      "t": seekTarget ?? (failed ? lastTime : seconds(of: player.currentTime())),
+      "t": failed ? seekTarget ?? lastTime : clock,
       "d": duration,
       "playing": player.timeControlStatus != .paused,
       "buffering": starved,
@@ -302,6 +302,11 @@ final class T3ShuttleEngine: NSObject {
       "width": Double(size.width),
       "height": Double(size.height),
     ]
+  }
+
+  /// Where the film is, or is about to be.
+  private var clock: Double {
+    seekTarget ?? seconds(of: (ended ? player.currentItem?.duration : nil) ?? player.currentTime())
   }
 
   /// Out of film to play. `playImmediately` keeps AVPlayer "playing" through a jump to a spot that is not loaded, so
@@ -457,6 +462,17 @@ final class T3ShuttleEngine: NSObject {
     }
     ended = true
     changed()
+    restOnLastFrame(generation)
+  }
+
+  /// There is no frame at a film's very end: a view that joins there, or a switch of Dark mode, would show the last
+  /// keyframe instead, seconds older.
+  private func restOnLastFrame(_ generation: Int) {
+    guard let asset = player.currentItem?.asset, item?.kind == "video" else { return }
+    Task { @MainActor in
+      guard let last = try? await asset.lastFrame, self.generation == generation, ended else { return }
+      await player.seek(to: last, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
   }
 
   /// Dark mode turns the picture's colours over (light scores on black), as the desktop's invert + hue-rotate does.
@@ -512,7 +528,7 @@ final class T3ShuttleEngine: NSObject {
       player.pause()
     }
     if !failed, pendingStart == nil, player.currentItem?.status == .readyToPlay {
-      lastTime = seekTarget ?? seconds(of: player.currentTime())
+      lastTime = clock
     }
     guard let body = snapshot() else { return }
     emit?(body)
@@ -615,7 +631,7 @@ final class T3ShuttleEngine: NSObject {
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: item.title,
       MPMediaItemPropertyArtist: "T3 Code",
-      MPNowPlayingInfoPropertyElapsedPlaybackTime: seekTarget ?? seconds(of: player.currentTime()),
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: clock,
       MPNowPlayingInfoPropertyPlaybackRate: playing ? Double(rate) : 0,
       MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
       MPNowPlayingInfoPropertyMediaType: (item.kind == "audio" ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
@@ -629,6 +645,16 @@ final class T3ShuttleEngine: NSObject {
   private func seconds(of time: CMTime) -> Double {
     let value = time.seconds
     return value.isFinite ? max(0, value) : 0
+  }
+}
+
+private extension AVAsset {
+  /// A time within the video's last frame.
+  var lastFrame: CMTime {
+    get async throws {
+      guard let track = try await loadTracks(withMediaType: .video).first else { throw CocoaError(.featureUnsupported) }
+      return try await track.load(.timeRange).end - CMTime(value: 1, timescale: 600)
+    }
   }
 }
 
@@ -654,7 +680,6 @@ struct T3ShuttleFrame {
   }
 
   private func png() async throws -> Data {
-    guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.featureUnsupported) }
     let generator = AVAssetImageGenerator(asset: asset)
     generator.appliesPreferredTrackTransform = true
     generator.requestedTimeToleranceBefore = .zero
@@ -665,9 +690,8 @@ struct T3ShuttleFrame {
       generator.cancelAllCGImageGeneration()
     }
     defer { deadline.cancel() }
-    // At its very end, or while longer sound plays on, a video shows its last frame, but there is none to read there.
-    let last = try await track.load(.timeRange).end - CMTime(value: 1, timescale: 600)
-    let picture = try await generator.image(at: min(time, last)).image
+    // While longer sound plays on, a video shows its last frame, but there is none to read there.
+    let picture = try await generator.image(at: min(time, asset.lastFrame)).image
     let image = CIImage(cgImage: picture)
     // The video's own colour space keeps its values as they are; Dark mode's are worked out in sRGB, the extended one,
     // as plain sRGB would have an HDR frame dimmed to fit.
