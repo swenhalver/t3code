@@ -323,7 +323,8 @@ final class T3ShuttleEngine: NSObject {
     return T3ShuttleFrame(
       asset: playerItem.asset,
       time: seekTarget.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? player.currentTime(),
-      inverted: playerItem.videoComposition != nil
+      inverted: playerItem.videoComposition != nil,
+      range: .matchSource
     )
   }
 
@@ -640,6 +641,8 @@ struct T3ShuttleFrame {
   let time: CMTime
   /// Dark mode. The generator takes the player's composition only for a file on this device, not for a streamed one.
   let inverted: Bool
+  /// The player turns an HDR film's own values over, a still those of its SDR picture; the colours differ.
+  var range = AVAssetImageGenerator.DynamicRangePolicy.forceSDR
 
   /// Returns once the picture is on the clipboard, a PNG of the video's full size.
   func copy() async throws {
@@ -656,6 +659,7 @@ struct T3ShuttleFrame {
     generator.appliesPreferredTrackTransform = true
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = .zero
+    if inverted { generator.dynamicRangePolicy = range }
     let deadline = Task {
       try await Task.sleep(for: .seconds(Self.patience))
       generator.cancelAllCGImageGeneration()
@@ -665,9 +669,10 @@ struct T3ShuttleFrame {
     let last = try await track.load(.timeRange).end - CMTime(value: 1, timescale: 600)
     let picture = try await generator.image(at: min(time, last)).image
     let image = CIImage(cgImage: picture)
-    // The video's own colour space keeps its values as they are; Dark mode's are worked out in sRGB.
+    // The video's own colour space keeps its values as they are; Dark mode's are worked out in sRGB, the extended one,
+    // as plain sRGB would have an HDR frame dimmed to fit.
     let own = inverted ? nil : picture.colorSpace
-    guard let space = own ?? CGColorSpace(name: CGColorSpace.sRGB),
+    guard let space = own ?? CGColorSpace(name: CGColorSpace.extendedSRGB),
           let png = CIContext().pngRepresentation(
             of: inverted ? T3ShuttleEngine.inverted(image) : image, format: .RGBA8, colorSpace: space
           ) else { throw CocoaError(.fileWriteUnknown) }
