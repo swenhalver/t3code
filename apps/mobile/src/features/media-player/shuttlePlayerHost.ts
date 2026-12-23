@@ -45,8 +45,8 @@ export function shuttleDarkScope(scope: ShuttleThreadScope | null): ShuttleDarkS
 export const SHUTTLE_DEFAULT_DECK = { video: 82, audio: 86 } as const;
 
 /**
- * The video deck's padding and its buttons side by side; everything but speed is 36 pt wide whatever the text size, and
- * narrower only on a screen without the room.
+ * The room the video deck keeps for its padding and buttons before it places the time: 36 pt for each button but speed,
+ * whatever the text size. They are drawn about 31 pt wide.
  */
 export function shuttleVideoDeckButtons(input: {
   readonly rotate: boolean;
@@ -59,8 +59,15 @@ export function shuttleVideoDeckButtons(input: {
 const speedWidth = (fontScale: number) => 12 + 26 * fontScale;
 
 /**
- * How a video deck `width` points wide fits its row without dropping or shrinking a button: the speeds side by side give
- * way to one button, then the length of the video goes, then the time moves up beside the seek line.
+ * The narrowest a video's card gets in a column: a 9:16 video at its full height fills it, without black bars. The deck's
+ * seven icon buttons just fit; beside a wider speed they slim evenly by under a point.
+ */
+export const shuttleVideoCardLeast = (fontScale: number) =>
+  16 + 6 * 36 + Math.max(40, speedWidth(fontScale));
+
+/**
+ * How a video deck `width` points wide fits its row without dropping a button: the speeds side by side give way to one
+ * button, then the length of the video goes, then the time moves up beside the seek line.
  */
 export function shuttleVideoDeckLayout(input: {
   readonly width: number;

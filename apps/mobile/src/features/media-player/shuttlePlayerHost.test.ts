@@ -4,6 +4,7 @@ import {
   shuttleCenterRowFit,
   shuttleDarkScope,
   shuttleUprightPicture,
+  shuttleVideoCardLeast,
   shuttleVideoDeckLayout,
 } from "./shuttlePlayerHost";
 
@@ -27,7 +28,9 @@ describe("shuttleVideoDeckLayout", () => {
       lengths
         .map((length) => shuttleVideoDeckLayout({ width, length, rotate, fontScale }))
         .map((layout) => (layout.pills ? "pills" : layout.time));
-    // Embeds: a portrait one as narrow as the buttons, phone columns, and the mini player (378).
+    // Embeds: the narrowest (a portrait video), phone columns, and the mini player (378).
+    expect(shuttleVideoCardLeast(1)).toBe(272);
+    expect(row(272)).toEqual(["seekLine", "seekLine", "seekLine"]);
     expect(row(308)).toEqual(["seekLine", "seekLine", "seekLine"]);
     expect(row(340)).toEqual(["seekLine", "seekLine", "seekLine"]);
     expect(row(370)).toEqual(["elapsed", "elapsed", "elapsed"]);

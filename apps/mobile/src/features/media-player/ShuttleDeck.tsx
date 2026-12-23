@@ -79,7 +79,9 @@ const FLOATING: ShuttleTone = {
  * line's touch area reaches only up from there and the buttons' only down, by this much.
  */
 export const FLOATING_DECK_REACH = 12;
-const FLOATING_SLOP = { top: 0, bottom: FLOATING_DECK_REACH, left: 4, right: 4 };
+/** The buttons stand edge to edge, so reaching sideways would take the end of the neighbour's touch area. */
+const BUTTON_SLOP = { top: 4, bottom: 4 };
+const FLOATING_SLOP = { top: 0, bottom: FLOATING_DECK_REACH };
 
 /** Any SF Symbol (the Shuttle player runs on iOS only; Android never shows it). */
 const symbol = (name: string): AppSymbolName => ({ ios: name as SFSymbol, android: "bolt" });
@@ -98,7 +100,7 @@ function DeckButton(props: {
       accessibilityRole="button"
       accessibilityLabel={props.label}
       accessibilityState={props.active === undefined ? undefined : { expanded: props.active }}
-      hitSlop={props.floating ? FLOATING_SLOP : 4}
+      hitSlop={props.floating ? FLOATING_SLOP : BUTTON_SLOP}
       onPress={props.onPress}
       className={`${props.floating ? "h-8" : "h-10"} w-9 shrink items-center justify-center rounded-md active:opacity-60`}
     >

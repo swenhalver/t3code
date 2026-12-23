@@ -65,7 +65,7 @@ import {
   shuttleCenterRowFit,
   shuttleDarkScope,
   shuttleUprightPicture,
-  shuttleVideoDeckButtons,
+  shuttleVideoCardLeast,
   type ShuttlePlayerKind,
 } from "./shuttlePlayerHost";
 import { shuttleMediaIdentity } from "./shuttleMediaIdentity";
@@ -615,7 +615,7 @@ export function ShuttlePlayer(props: ShuttlePlayerProps) {
 
 /**
  * A player in a column: the picture at the video's shape (16:9 until known), as wide as the column allows. One narrower
- * than the deck's buttons is centred on black over them.
+ * than the deck can be is centred on black over it.
  */
 function IntrinsicColumn(props: {
   readonly style?: StyleProp<ViewStyle>;
@@ -632,10 +632,7 @@ function IntrinsicColumn(props: {
   const available = width ?? 0;
   const pictureHeight = Math.min(available / aspect, props.maxPictureHeight);
   const cardWidth = Math.floor(
-    Math.min(
-      available,
-      Math.max(pictureHeight * aspect, shuttleVideoDeckButtons({ rotate: false, fontScale })),
-    ),
+    Math.min(available, Math.max(pictureHeight * aspect, shuttleVideoCardLeast(fontScale))),
   );
   return (
     <View
