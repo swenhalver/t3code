@@ -1,5 +1,5 @@
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 

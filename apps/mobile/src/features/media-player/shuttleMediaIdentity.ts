@@ -1,4 +1,4 @@
-import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 
 function decodeClaims(segment: string): Record<string, unknown> | null {
   try {

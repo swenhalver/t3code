@@ -14,7 +14,7 @@ yarn --cwd /tmp/t3-screens-fork pack:t3 /absolute/path/to/t3code/apps/mobile/dep
 
 Push the commit and tag before submitting the app change, replace the old archive, update `apps/mobile/package.json`, and run `vp i`. The same iOS binary supports iPhone, iPad, and Duo; Duo support requires a binary built with the iOS 27.1 SDK (an OTA cannot add native APIs).
 
-`5.0.0-t3.63-swen.1` is `5.0.0-t3.63` repacked with one change that the T3 Screens fork does not have yet: `RNSContainerHelpers.mm` sets `childViewController.view.frame = containerView.bounds` before `addSubview`. On a first launch, iPadOS attaches the split view while its window is still half height; without the change the columns stay taller than the window, and the tab bar and composer sit off screen. Carry it over when replacing the archive, until the fork includes it.
+`5.0.0-t3.64-swen.1` is `5.0.0-t3.64` repacked with one change that the T3 Screens fork does not have yet: `RNSContainerHelpers.mm` sets `childViewController.view.frame = containerView.bounds` before `addSubview`. On a first launch, iPadOS attaches the split view while its window is still half height; without the change the columns stay taller than the window, and the tab bar and composer sit off screen. Carry it over when replacing the archive, until the fork includes it.
 
 ## `react-native-enriched-markdown`
 

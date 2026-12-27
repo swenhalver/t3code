@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { ThreadMediaScreen } from "../media-player/ThreadMediaScreen";
 import { AttachmentFileScreen, type AttachmentFileScreenProps } from "./AttachmentFileScreen";

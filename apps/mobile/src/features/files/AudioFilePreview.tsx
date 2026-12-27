@@ -1,11 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "../../components/ui/Button";
 import { useAudioPlayerStatus } from "expo-audio";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { AppState, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
+import { useNewSession } from "../../state/assets";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 import { ShuttlePlayer } from "../media-player/ShuttlePlayer";
 import { isShuttlePlayableUri } from "../../lib/mediaProxy";
@@ -17,12 +19,15 @@ function timestamp(seconds: number) {
 
 type AudioFilePreviewProps = {
   uri: string;
+  environmentId: EnvironmentId | null;
   title?: string;
   /** The Shuttle player's key for the file (see audioPlayerKey). */
   playerKey?: string;
   /** Mints a fresh URL once the signed one expired; without it, Retry opens the file again. */
   resolveUri?: () => Promise<string | null>;
   onRetry: () => void;
+  /** Follows whether the file can play, as it can also fail later. */
+  onLoaded?: (isLoaded: boolean) => void;
 };
 
 /** Audio plays in the T3 Shuttle Player; the native player is left only where a local file cannot be served to it. */
@@ -38,6 +43,9 @@ export function AudioFilePreview(props: AudioFilePreviewProps) {
           title={props.title ?? gt`Audio`}
           layout="intrinsic"
           cacheKey={props.playerKey}
+          onPlayingChange={(playing) => {
+            if (playing) props.onLoaded?.(true);
+          }}
           resolveUri={
             props.resolveUri ??
             (async () => {
@@ -58,6 +66,13 @@ function NativeAudioFilePreview(props: AudioFilePreviewProps) {
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const playback = createAudioPlaybackSession(player, false, setPlaybackRequested);
   const [seekError, setSeekError] = useState(false);
+  const isLoaded = status.isLoaded && !status.error;
+  useNewSession(props.environmentId, () => {
+    if (!isLoaded) props.onRetry();
+  });
+  const handleLoaded = useEffectEvent((loaded: boolean) => props.onLoaded?.(loaded));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports the native player's status, which has no event for it
+  useEffect(() => handleLoaded(isLoaded), [isLoaded]);
   // Video teardown deactivates the shared iOS session, which would stop this player.
   useMediaAudioSessionHold(status.playing);
   const fullscreenVideoOpen = useFullscreenVideoOpen();

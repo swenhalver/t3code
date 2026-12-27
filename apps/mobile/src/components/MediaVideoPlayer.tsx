@@ -1,17 +1,19 @@
+import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useIsFocused } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { AppText } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { VideoThumbnailImage } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
+import { cn } from "../lib/cn";
 import { fitVideoFrame } from "../lib/videoFrameFit";
-import { loadVideoThumbnail } from "../lib/videoThumbnails";
+import { cachedVideoThumbnail, loadVideoThumbnail } from "../lib/videoThumbnails";
 import { cancelMediaPrefetch, isShuttlePlayableUri, prefetchMedia } from "../lib/mediaProxy";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
@@ -39,6 +41,8 @@ function ShuttleMediaVideo(props: {
   readonly onPlaybackActivityChange?: (active: boolean) => void;
   readonly actionsSource?: MediaActionsSource;
   readonly cacheKey: string;
+  /** A card narrower than the column sits at its end, where the poster was. */
+  readonly alignEnd: boolean;
 }) {
   const gt = useGT();
   const [uri, setUri] = useState<string | null>(props.resolvePlaybackUri ? null : props.uri);
@@ -88,11 +92,24 @@ function ShuttleMediaVideo(props: {
         onPlayingChange={props.onPlaybackActivityChange}
         actionsSource={props.actionsSource}
         cacheKey={props.cacheKey}
-        style={props.layout === "fill" ? { alignSelf: "stretch" } : null}
+        style={
+          props.layout === "fill"
+            ? { alignSelf: "stretch" }
+            : props.alignEnd
+              ? { alignItems: "flex-end" }
+              : null
+        }
       />
     </InlineVideoPresence>
   );
 }
+
+const LONE_VIDEO_MAX_HEIGHT = 360;
+const PLAY_BUTTON_SIZE = 48;
+/** Room for the name under the play button. */
+const NAMED_VIDEO_MIN_HEIGHT = 112;
+/** Room for the name beside the time a video was left at. */
+const NAMED_AND_TIMED_VIDEO_MIN_WIDTH = 280;
 
 function LoadedMediaVideo(props: {
   readonly uri: string;
@@ -237,6 +254,8 @@ interface MediaVideoPlayerProps {
   readonly actionsSource?: MediaActionsSource;
   readonly hideMoreActions?: boolean;
   readonly borderRadius?: number;
+  /** A message's only video: the frame takes the video's own shape, up to this width. */
+  readonly loneMaxWidth?: number;
 }
 
 function VideoActionBar(props: {
@@ -404,9 +423,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
-  const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
+  const lone = props.loneMaxWidth !== undefined;
+  const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(() => {
+    const thumbnail = lone ? cachedVideoThumbnail(props.thumbnailKey) : null;
+    return thumbnail && { width: thumbnail.width, height: thumbnail.height };
+  });
   const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
-  const sizeSource = props.fitToVideo && isFocused && videoSize === null ? props.uri : null;
+  const wantsSize = props.fitToVideo || (lone && props.thumbnailVisible !== false);
+  const sizeSource = wantsSize && isFocused && videoSize === null ? props.uri : null;
   // Queue before the poster so early Play cannot cancel the extraction that supplies frame dimensions.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads native thumbnail dimensions independently of the poster's lifetime
   useLayoutEffect(() => {
@@ -441,6 +465,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     playbackUri !== null && isShuttlePlayableUri(props.uri ?? playbackUri)
       ? (props.uri ?? playbackUri)
       : null;
+  const loneFrame =
+    props.loneMaxWidth !== undefined && videoSize
+      ? loneVideoFrame(videoSize, {
+          maxWidth: props.loneMaxWidth,
+          maxHeight: LONE_VIDEO_MAX_HEIGHT,
+          minSide: PLAY_BUTTON_SIZE,
+        })
+      : null;
 
   const frame = shuttleUri ? (
     <ShuttleMediaVideo
@@ -454,15 +486,18 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       onPlaybackActivityChange={props.onPlaybackActivityChange}
       actionsSource={props.actionsSource}
       cacheKey={playerKey}
+      alignEnd={lone}
     />
   ) : (
     <View
       collapsable={false}
-      className="overflow-hidden rounded-[10px] bg-black"
+      className={cn("overflow-hidden rounded-[10px]", (!loneFrame || playbackUri) && "bg-black")}
       style={[
         props.expanded
           ? { flex: 1 }
-          : (fittedFrame ?? { width: "100%", maxWidth: 480, aspectRatio: 16 / 9 }),
+          : loneFrame
+            ? { width: loneFrame.width, height: loneFrame.height }
+            : (fittedFrame ?? { width: "100%", maxWidth: 480, aspectRatio: 16 / 9 }),
         props.borderRadius === undefined ? null : { borderRadius: props.borderRadius },
       ]}
     >
@@ -498,11 +533,13 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             className="flex-1 items-center justify-center px-4"
           >
             {!props.unavailable ? (
-              <VideoThumbnailImage
-                cacheKey={props.thumbnailKey}
-                source={props.thumbnailVisible === false ? null : props.uri}
-                contentFit="contain"
-              />
+              <View className="absolute" style={loneFrame?.picture ?? StyleSheet.absoluteFill}>
+                <VideoThumbnailImage
+                  cacheKey={props.thumbnailKey}
+                  source={props.thumbnailVisible === false ? null : props.uri}
+                  contentFit="contain"
+                />
+              </View>
             ) : null}
             {props.unavailable ? (
               <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
@@ -513,7 +550,11 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
                 <SymbolView name="play" size={28} tintColor="#ffffff" type="monochrome" />
               </View>
             )}
-            {props.uri !== null && !props.unavailable ? (
+            {props.uri !== null &&
+            !props.unavailable &&
+            (!loneFrame ||
+              (loneFrame.height >= NAMED_VIDEO_MIN_HEIGHT &&
+                (left === null || loneFrame.width >= NAMED_AND_TIMED_VIDEO_MIN_WIDTH))) ? (
               <AppText
                 className="absolute right-2 bottom-2 max-w-[65%] rounded bg-black/60 px-2 py-1 text-right text-xs text-white"
                 numberOfLines={1}
@@ -537,6 +578,13 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           </Pressable>
         </MediaActionsMenu>
       )}
+      {lone ? (
+        <View
+          pointerEvents="none"
+          className="absolute inset-0 border border-border"
+          style={{ borderRadius: props.borderRadius }}
+        />
+      ) : null}
     </View>
   );
   const showActionBar = !props.expanded && mediaActions.actions.length > 0;
@@ -544,12 +592,12 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     <VideoActionBar
       media={mediaActions}
       hideMoreActions={props.hideMoreActions}
-      align={props.fitToVideo ? "end" : "start"}
+      align={props.fitToVideo || lone ? "end" : "start"}
     />
   ) : null;
   if (!props.fitToVideo) {
-    return actionBar ? (
-      <View style={{ width: "100%", maxWidth: 480 }}>
+    return actionBar || lone ? (
+      <View className={lone ? "items-end" : undefined} style={{ width: "100%", maxWidth: 480 }}>
         {frame}
         {actionBar}
       </View>
